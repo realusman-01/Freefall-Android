@@ -111,9 +111,42 @@ class D1Connection:
 def database_connection():
     endpoint = os.environ.get("FREEFALL_D1_URL", "").strip()
     token = os.environ.get("FREEFALL_D1_TOKEN", "")
-    if not endpoint.startswith("https://") or len(token) < 32:
-        raise RuntimeError("Cloudflare D1 connection is not configured")
-    connection = D1Connection(endpoint, token)
+    if endpoint or token:
+        if not endpoint.startswith("https://") or len(token) < 32:
+            raise RuntimeError("Cloudflare D1 connection is not configured correctly")
+        connection = D1Connection(endpoint, token)
+        try:
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS devices (
+                    device_id TEXT PRIMARY KEY,
+                    device_name TEXT NOT NULL,
+                    created_at INTEGER NOT NULL,
+                    last_seen INTEGER NOT NULL,
+                    revoked_at INTEGER
+                )
+            """)
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS pairing_codes (
+                    code_hash TEXT PRIMARY KEY,
+                    created_at INTEGER NOT NULL,
+                    expires_at INTEGER NOT NULL,
+                    used_at INTEGER
+                )
+            """)
+            yield connection
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+        return
+
+    # Local development and CI only. Railway production is configured with D1.
+    data_root = Path(os.environ.get("FREEFALL_GATEWAY_DATA", "/data"))
+    data_root.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(str(data_root / "freefall-devices.sqlite3"), timeout=10)
+    connection.row_factory = sqlite3.Row
     try:
         connection.execute("""
             CREATE TABLE IF NOT EXISTS devices (
@@ -132,6 +165,7 @@ def database_connection():
                 used_at INTEGER
             )
         """)
+        connection.commit()
         yield connection
         connection.commit()
     except Exception:
