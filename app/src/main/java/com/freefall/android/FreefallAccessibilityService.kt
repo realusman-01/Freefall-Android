@@ -11,6 +11,7 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import java.util.ArrayDeque
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.text.InputType
@@ -108,11 +109,25 @@ object AccessibilityBridge {
 }
 
 class FreefallAccessibilityService : AccessibilityService() {
+    private data class ApprovalRequest(
+        val action: PendingDeviceAction,
+        val onApprove: () -> Unit,
+        val onReject: () -> Unit
+    )
+    private val approvalQueue = ArrayDeque<ApprovalRequest>()
     private var approvalOverlay: View? = null
 
     fun showApprovalOverlay(action: PendingDeviceAction, onApprove: () -> Unit, onReject: () -> Unit): Boolean {
+        approvalQueue.addLast(ApprovalRequest(action, onApprove, onReject))
+        if (approvalOverlay == null) showNextApprovalOverlay()
+        return true
+    }
+
+    private fun showNextApprovalOverlay() {
+        if (approvalOverlay != null || approvalQueue.isEmpty()) return
+        val request = approvalQueue.removeFirst()
+        val action = request.action
         val manager = getSystemService(WINDOW_SERVICE) as WindowManager
-        approvalOverlay?.let { old -> runCatching { manager.removeView(old) } }
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(12), dp(16), dp(12))
@@ -139,15 +154,17 @@ class FreefallAccessibilityService : AccessibilityService() {
             text = "Approve"
             isEnabled = action.mode == "drive" && action.kind in setOf("tap", "type", "open_app", "open_app_name")
             setOnClickListener {
-                removeApprovalOverlay()
-                onApprove()
+                removeCurrentApprovalOverlay()
+                request.onApprove()
+                showNextApprovalOverlay()
             }
         }
         val reject = Button(this).apply {
             text = "Reject"
             setOnClickListener {
-                removeApprovalOverlay()
-                onReject()
+                removeCurrentApprovalOverlay()
+                request.onReject()
+                showNextApprovalOverlay()
             }
         }
         buttons.addView(approve, LinearLayout.LayoutParams(0, dp(48), 1f))
@@ -163,16 +180,15 @@ class FreefallAccessibilityService : AccessibilityService() {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             y = dp(36)
         }
-        return try {
+        try {
             manager.addView(panel, params)
             approvalOverlay = panel
-            true
         } catch (_: Exception) {
-            false
+            approvalQueue.addFirst(request)
         }
     }
 
-    private fun removeApprovalOverlay() {
+    private fun removeCurrentApprovalOverlay() {
         val old = approvalOverlay ?: return
         approvalOverlay = null
         runCatching { (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(old) }
@@ -189,7 +205,8 @@ class FreefallAccessibilityService : AccessibilityService() {
     override fun onInterrupt() = Unit
 
     override fun onDestroy() {
-        removeApprovalOverlay()
+        removeCurrentApprovalOverlay()
+        approvalQueue.clear()
         AccessibilityBridge.detach(this)
         super.onDestroy()
     }
