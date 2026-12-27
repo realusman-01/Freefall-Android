@@ -119,7 +119,7 @@ class GeminiLiveVoiceController(
                     JSONObject().put("functionDeclarations", JSONArray().put(functionSchema))
                 )
                 val setupConfig = JSONObject()
-                    .put("model", "models/gemini-3.8-live")
+                    .put("model", "models/gemini-live-1")
                     .put("inputAudioTranscription", JSONObject())
                     .put("outputAudioTranscription", JSONObject())
                     .put("generationConfig", JSONObject()
