@@ -218,18 +218,44 @@ button{background:#294b78;border:0;font-weight:700}a{color:#9fc5ff;overflow-wrap
 <input id="key" type="password" autocomplete="current-password" placeholder="Enter owner key">
 <button id="make">Generate one-time pairing link</button>
 <p id="status" role="status"></p><div id="result" hidden><a id="open"></a><p class="small">This link expires in 5 minutes and works once.</p><button id="copy">Copy pairing link</button></div>
+<hr><h2>Paired devices</h2><button id="refresh">Load device list</button><div id="devices"></div>
 <script>
-const key=document.getElementById('key'),status=document.getElementById('status'),result=document.getElementById('result'),link=document.getElementById('open');
+const key=document.getElementById('key'),status=document.getElementById('status'),result=document.getElementById('result'),link=document.getElementById('open'),devices=document.getElementById('devices');
+const auth=()=>({Authorization:'Bearer '+key.value,'Content-Type':'application/json'});
 document.getElementById('make').onclick=async()=>{
  status.textContent='Creating secure pairing link...';result.hidden=true;
  try{
-  const r=await fetch('/api/pairing-codes',{method:'POST',headers:{Authorization:'Bearer '+key.value}});
+  const r=await fetch('/api/pairing-codes',{method:'POST',headers:auth()});
   const d=await r.json();if(!r.ok)throw new Error(d.error||'Request failed');
   link.href=d.pairing_uri;link.textContent='Open Freefall and pair this phone';result.hidden=false;
   status.textContent='Pairing link created. Open it on the phone with Freefall installed.';
  }catch(e){status.textContent=e.message||'Could not create link.'}
 };
 document.getElementById('copy').onclick=async()=>{try{await navigator.clipboard.writeText(link.href);status.textContent='Link copied.'}catch(e){status.textContent='Tap the link above to open Freefall.'}};
+async function loadDevices(){
+ devices.textContent='Loading devices...';
+ try{
+  const r=await fetch('/api/devices',{headers:auth()});const d=await r.json();if(!r.ok)throw new Error(d.error||'Request failed');
+  devices.replaceChildren();
+  if(!d.devices.length){devices.textContent='No paired devices yet.';return}
+  for(const item of d.devices){
+   const card=document.createElement('section');card.style.cssText='border:1px solid #344054;border-radius:12px;padding:12px;margin:10px 0';
+   const title=document.createElement('strong');title.textContent=item.device_name+' · '+item.device_id;
+   const state=document.createElement('p');state.textContent=item.revoked_at?'Revoked':'Active';
+   card.append(title,state);
+   if(!item.revoked_at){
+    const button=document.createElement('button');button.textContent='Revoke this device';
+    button.onclick=async()=>{if(!confirm('Revoke this device now? Its saved token will stop working.'))return;
+     const rr=await fetch('/api/devices/'+encodeURIComponent(item.device_id)+'/revoke',{method:'POST',headers:auth()});
+     const dd=await rr.json();if(!rr.ok){status.textContent=dd.error||'Revoke failed';return}
+     status.textContent='Device revoked.';loadDevices();
+    };card.append(button);
+   }
+   devices.append(card);
+  }
+ }catch(e){devices.textContent=e.message||'Could not load devices.'}
+}
+document.getElementById('refresh').onclick=loadDevices;
 </script></main></html>"""
 
 
