@@ -182,6 +182,32 @@ private fun FreefallHome(
     }
 
     val connectionRef = remember { arrayOfNulls<FreefallConnection>(1) }
+    fun finishAction(action: PendingDeviceAction, ok: Boolean, message: String, error: String? = null) {
+        actionStatus = message
+        connectionRef[0]?.sendCommandResult(action.id, ok, if (ok) null else error ?: "android_action_failed")
+        pendingActions.removeAll { it.id == action.id }
+    }
+    fun rejectAction(action: PendingDeviceAction, reason: String = "user_declined") {
+        finishAction(action, false, "Action rejected.", reason)
+    }
+    fun approveAction(action: PendingDeviceAction) {
+        if (action.mode != "drive") {
+            finishAction(action, false, "Action blocked because Drive mode is off.", "drive_mode_not_enabled")
+        } else if (action.kind == "open_app" || action.kind == "open_app_name") {
+            val callback: (Boolean, String) -> Unit = { ok, message ->
+                finishAction(action, ok, message, "android_app_launch_failed")
+            }
+            if (action.kind == "open_app_name") AccessibilityBridge.openInstalledAppByLabel(context, action.appLabel, callback)
+            else AccessibilityBridge.openInstalledApp(context, action.packageName, callback)
+        } else if (!captureActive || connectionRef[0]?.isFrameRecent(action.frameSeq) != true) {
+            finishAction(action, false, "Action rejected because its screen frame is no longer current.", "stale_frame")
+        } else {
+            AccessibilityBridge.approve(action) { ok, message ->
+                finishAction(action, ok, message, "android_action_failed")
+                accessibilityEnabled = AccessibilityBridge.isEnabled()
+            }
+        }
+    }
     DisposableEffect(speechRecognizer) {
         if (speechRecognizer == null) {
             speechRecognizerAvailable = false
@@ -253,7 +279,13 @@ private fun FreefallHome(
                 chatLines.add(ChatLine(reply, false))
                 if (speechOutputReady) speechEngine?.speak(reply, TextToSpeech.QUEUE_FLUSH, null, "freefall-${System.currentTimeMillis()}")
             },
-            onPendingAction = { action ->
+            onPendingAction = onPending@{ action ->
+                val activityVisible = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+                if (!activityVisible && AccessibilityBridge.showApprovalOverlay(
+                    action,
+                    onApprove = { approveAction(action) },
+                    onReject = { rejectAction(action) }
+                )) return@onPending
                 if (pendingActions.size < 12) pendingActions.add(action)
                 else {
                     connectionState = connectionState.copy(status = "Action queue is full. Reject or approve the pending actions.")
@@ -843,28 +875,7 @@ private fun FreefallHome(
                                 Spacer(Modifier.height(10.dp))
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Button(
-                                        onClick = {
-                                            if (action.kind == "open_app" || action.kind == "open_app_name") {
-                                                val launch: (Boolean, String) -> Unit = { ok, message ->
-                                                    actionStatus = message
-                                                    connection.sendCommandResult(action.id, ok, if (ok) null else "android_app_launch_failed")
-                                                    if (pendingActions.isNotEmpty()) pendingActions.removeAt(0)
-                                                }
-                                                if (action.kind == "open_app_name") AccessibilityBridge.openInstalledAppByLabel(context, action.appLabel, launch)
-                                                else AccessibilityBridge.openInstalledApp(context, action.packageName, launch)
-                                            } else if (!captureActive || !connection.isFrameRecent(action.frameSeq)) {
-                                                connection.sendCommandResult(action.id, false, "stale_frame")
-                                                if (pendingActions.isNotEmpty()) pendingActions.removeAt(0)
-                                                actionStatus = "Action rejected because its screen frame is no longer current."
-                                            } else {
-                                                AccessibilityBridge.approve(action) { ok, message ->
-                                                    actionStatus = message
-                                                    connection.sendCommandResult(action.id, ok, if (ok) null else "android_action_failed")
-                                                    if (pendingActions.isNotEmpty()) pendingActions.removeAt(0)
-                                                    accessibilityEnabled = AccessibilityBridge.isEnabled()
-                                                }
-                                            }
-                                        },
+                                        onClick = { approveAction(action) },
                                         enabled = action.mode == "drive" && (
                                             action.kind in setOf("open_app", "open_app_name") ||
                                             (accessibilityEnabled && captureActive && action.kind in setOf("tap", "type") && action.frameSeq >= 0)
@@ -878,8 +889,7 @@ private fun FreefallHome(
                                                 action.mode != "drive" -> "drive_mode_not_enabled"
                                                 else -> "user_declined"
                                             }
-                                            connection.sendCommandResult(action.id, false, reason)
-                                            if (pendingActions.isNotEmpty()) pendingActions.removeAt(0)
+                                            rejectAction(action, reason)
                                             actionStatus = "Action rejected or unsupported action skipped."
                                         },
                                         modifier = Modifier.weight(1f)
