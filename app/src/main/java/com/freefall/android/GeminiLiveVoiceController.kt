@@ -132,7 +132,7 @@ class GeminiLiveVoiceController(
                         .put("responseModalities", JSONArray().put("AUDIO"))
                         .put("speechConfig", JSONObject()
                             .put("voiceConfig", JSONObject()
-                                .put("prebuiltVoiceConfig", JSONObject().put("voiceName", "Fola")))))
+                                .put("prebuiltVoiceConfig", JSONObject().put("voiceName", "Puck")))))
                     .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject()
                         .put("text", "You are Freefall, a capable voice-first Android assistant. Speak naturally and concisely. Understand Urdu, Roman Urdu, English, and mixed-language speech. For requests to operate the phone, call delegate_device_task with the full task instead of pretending to control the device yourself. Continue the spoken conversation while the device agent works when appropriate. Never claim an action succeeded without its result. The device agent requires approval for device actions. Before sending a WhatsApp, Telegram, or other message, tell the user the exact recipient and exact message and wait for explicit confirmation. Never ask for passwords, PINs, or one-time codes. If the user asks for something outside device control, answer conversationally."))))
                     .put("tools", tools)
