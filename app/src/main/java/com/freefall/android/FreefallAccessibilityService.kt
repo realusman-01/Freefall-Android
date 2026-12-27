@@ -34,6 +34,8 @@ object AccessibilityBridge {
 
     fun isEnabled(): Boolean = activeService != null
 
+    fun currentService(): FreefallAccessibilityService? = activeService
+
     fun approve(action: PendingDeviceAction, callback: (Boolean, String) -> Unit) {
         val service = activeService
         if (service == null) {
@@ -56,6 +58,32 @@ class FreefallAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         AccessibilityBridge.detach(this)
         super.onDestroy()
+    }
+
+    fun inspectVisibleWindow(maxNodes: Int = 60): List<String> {
+        val root = rootInActiveWindow ?: return listOf("No active accessibility window is available.")
+        val rows = ArrayList<String>()
+        fun visit(node: AccessibilityNodeInfo?, depth: Int) {
+            if (node == null || rows.size >= maxNodes || depth > 6) return
+            val indent = "  ".repeat(depth)
+            val className = node.className?.toString()?.substringAfterLast('.') ?: "View"
+            val label = when {
+                node.isPassword -> "[password field hidden]"
+                node.text?.isNotBlank() == true -> node.text.toString().replace(Regex("\\s+"), " ").take(90)
+                node.contentDescription?.isNotBlank() == true -> node.contentDescription.toString().replace(Regex("\\s+"), " ").take(90)
+                else -> ""
+            }
+            val flags = buildList {
+                if (node.isClickable) add("clickable")
+                if (node.isEditable) add("editable")
+                if (node.isFocused) add("focused")
+                if (node.isScrollable) add("scrollable")
+            }.joinToString(",")
+            rows.add(indent + className + if (label.isNotBlank()) ": " + label else "" + if (flags.isNotBlank()) " [" + flags + "]" else "")
+            for (index in 0 until node.childCount) visit(node.getChild(index), depth + 1)
+        }
+        visit(root, 0)
+        return rows
     }
 
     internal fun performApproved(action: PendingDeviceAction, callback: (Boolean, String) -> Unit) {
