@@ -168,6 +168,7 @@ class FreefallConnection(
                                     RegexOption.IGNORE_CASE
                                 ).matchEntire(line)
                                 val openApp = Regex("^open_app\\s+([A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)+)$", RegexOption.IGNORE_CASE).matchEntire(line)
+                                val openAppName = Regex("^open_app_name\\s+(.+)$", RegexOption.IGNORE_CASE).matchEntire(line)
                                 val typed = Regex(
                                     """^type\s+"((?:\\.|[^"\\])*)"$""",
                                     setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
@@ -180,6 +181,10 @@ class FreefallConnection(
                                             y = click.groupValues[2].toDouble().toInt(),
                                             rawLine = line, frameSeq = sourceFrame
                                         )
+                                    openAppName != null -> PendingDeviceAction(
+                                        id = cmdId, kind = "open_app_name", mode = commandMode,
+                                        appLabel = openAppName.groupValues[1].trim().removeSurrounding("\""), rawLine = line, frameSeq = sourceFrame
+                                    )
                                     openApp != null -> PendingDeviceAction(
                                         id = cmdId, kind = "open_app", mode = commandMode,
                                         packageName = openApp.groupValues[1], rawLine = line, frameSeq = sourceFrame
