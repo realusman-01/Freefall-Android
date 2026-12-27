@@ -548,6 +548,20 @@ private fun FreefallHome() {
                             modifier = Modifier.weight(1f)
                         ) { Text("Refresh") }
                     }
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedButton(onClick = {
+                        accessibilityEnabled = AccessibilityBridge.isEnabled()
+                        accessibilityTree = AccessibilityBridge.currentService()?.inspectVisibleWindow().orEmpty()
+                        inspectorStatus = if (accessibilityTree.isEmpty()) "Enable Accessibility and open an app screen first." else "Showing " + accessibilityTree.size + " visible UI node(s). Password values are hidden."
+                    }, enabled = accessibilityEnabled, modifier = Modifier.fillMaxWidth()) { Text("Inspect current screen") }
+                    Text(inspectorStatus, color = Color(0xFFADB6C5), fontSize = 11.sp)
+                    if (accessibilityTree.isNotEmpty()) {
+                        Surface(color = Color(0xFF10151D), shape = RoundedCornerShape(12.dp)) {
+                            Column(Modifier.fillMaxWidth().padding(10.dp)) {
+                                accessibilityTree.forEach { node -> Text(node, color = Color(0xFFCAD5E4), fontSize = 10.sp, lineHeight = 14.sp) }
+                            }
+                        }
+                    }
                     Spacer(Modifier.height(8.dp))
                     pendingAction?.let { action ->
                         Surface(
