@@ -10,6 +10,7 @@ import android.text.InputType
 data class PendingDeviceAction(
     val id: String,
     val kind: String,
+    val mode: String = "dry-run",
     val x: Int = 0,
     val y: Int = 0,
     val text: String = ""
@@ -56,6 +57,10 @@ class FreefallAccessibilityService : AccessibilityService() {
     }
 
     internal fun performApproved(action: PendingDeviceAction, callback: (Boolean, String) -> Unit) {
+        if (action.mode == "dry-run") {
+            callback(false, "Action blocked: the current Freefall session is dry-run only.")
+            return
+        }
         when (action.kind) {
             "tap" -> {
                 val dm = resources.displayMetrics
