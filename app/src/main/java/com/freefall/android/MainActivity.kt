@@ -85,6 +85,13 @@ private fun FreefallHome() {
     }
     val chatLines = remember { mutableStateListOf<ChatLine>() }
     val pendingAction = pendingActions.firstOrNull()
+    val setupSteps = listOf(
+        "Pair this phone" to deviceToken.isNotBlank(),
+        "Enable Accessibility" to accessibilityEnabled,
+        "Connect AI gateway" to connectionState.connected,
+        "Start screen sharing" to captureActive
+    )
+    val setupReadyCount = setupSteps.count { it.second }
     val projectionManager = remember(context) {
         context.getSystemService(android.content.Context.MEDIA_PROJECTION_SERVICE) as android.media.projection.MediaProjectionManager
     }
@@ -217,6 +224,41 @@ private fun FreefallHome() {
                 "Connect through an authenticated gateway. Model-provider credentials stay on the backend.",
                 color = Color(0xFFADB6C5), fontSize = 14.sp, lineHeight = 21.sp
             )
+            Card(
+                Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF151922))
+            ) {
+                Column(Modifier.padding(16.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                    ) {
+                        Text("Quick setup", color = Color.White, fontSize = 17.sp,
+                            fontWeight = FontWeight.SemiBold)
+                        Text("$setupReadyCount/4 ready", color = Color(0xFFB9D4FF), fontSize = 12.sp)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    setupSteps.forEach { (label, ready) ->
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(label, color = Color(0xFFCAD5E4), fontSize = 13.sp)
+                            Text(
+                                if (ready) "Ready" else "Pending",
+                                color = if (ready) Color(0xFF9AD7A5) else Color(0xFFFFC27A),
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+                    Text(
+                        "Shizuku is optional. Approved taps can use Accessibility as a fallback.",
+                        color = Color(0xFF8994A5), fontSize = 11.sp, lineHeight = 16.sp
+                    )
+                }
+            }
             Spacer(Modifier.height(22.dp))
             Card(
                 Modifier.fillMaxWidth(),
