@@ -13,6 +13,7 @@
     </queries>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <application
         android:allowBackup="false"
         android:label="Freefall"
@@ -38,6 +39,10 @@
                 <data android:scheme="freefall" android:host="pair" />
             </intent-filter>
         </activity>
+        <service
+            android:name=".LiveVoiceForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
         <service
             android:name=".AndroidScreenCaptureService"
             android:exported="false"
