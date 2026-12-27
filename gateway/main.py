@@ -58,8 +58,24 @@ def b64url(data: bytes) -> str:
 
 class D1Cursor:
     def __init__(self, payload: dict):
-        self._rows = payload.get("results", [])
-        self.rowcount = int(payload.get("rowcount", 0))
+        if not isinstance(payload, dict) or payload.get("success") is not True:
+            errors = payload.get("errors", []) if isinstance(payload, dict) else []
+            detail = "; ".join(
+                str(item.get("message", "D1 query failed"))
+                for item in errors[:3]
+                if isinstance(item, dict)
+            )
+            raise sqlite3.OperationalError(
+                f"Cloudflare D1 query failed: {(detail or 'invalid response')[:180]}"
+            )
+        results = payload.get("result")
+        if not isinstance(results, list) or not results:
+            raise sqlite3.OperationalError("Cloudflare D1 returned no query result")
+        result = results[0]
+        if not isinstance(result, dict) or result.get("success", True) is not True:
+            raise sqlite3.OperationalError("Cloudflare D1 statement failed")
+        self._rows = result.get("results", [])
+        self.rowcount = int((result.get("meta") or {}).get("changes", 0))
 
     def fetchone(self):
         return self._rows[0] if self._rows else None
@@ -69,8 +85,14 @@ class D1Cursor:
 
 
 class D1Connection:
-    def __init__(self, endpoint: str, token: str):
-        self.endpoint = endpoint
+    def __init__(self, account_id: str, database_id: str, token: str):
+        self.endpoint = (
+            "https://api.cloudflare.com/client/v4/accounts/"
+            + account_id
+            + "/d1/database/"
+            + database_id
+            + "/query"
+        )
         self.token = token
         self.row_factory = None
 
@@ -98,17 +120,14 @@ class D1Connection:
             raise sqlite3.OperationalError(
                 f"Cloudflare D1 network request failed: {type(exc).__name__}"
             ) from exc
-        if not isinstance(payload, dict) or "error" in payload:
-            detail = str(payload.get("error", "invalid D1 response")) if isinstance(payload, dict) else "invalid D1 response"
-            raise sqlite3.OperationalError(f"Cloudflare D1 query failed: {detail[:180]}")
         return D1Cursor(payload)
 
     def commit(self):
-        # D1 statements are committed by the binding when execute() returns.
+        # Cloudflare commits each successful D1 query before returning its result.
         return None
 
     def rollback(self):
-        # D1 HTTP operations are individually atomic; no open transaction exists.
+        # A single D1 query is atomic; there is no open HTTP transaction to roll back.
         return None
 
     def close(self):
@@ -117,12 +136,15 @@ class D1Connection:
 
 @contextmanager
 def database_connection():
-    endpoint = os.environ.get("FREEFALL_D1_URL", "").strip()
-    token = os.environ.get("FREEFALL_D1_TOKEN", "")
-    if endpoint or token:
-        if not endpoint.startswith("https://") or len(token) < 32:
-            raise RuntimeError("Cloudflare D1 connection is not configured correctly")
-        connection = D1Connection(endpoint, token)
+    account_id = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
+    database_id = os.environ.get("CLOUDFLARE_D1_DATABASE_ID", "").strip()
+    token = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
+
+    d1_values = (account_id, database_id, token)
+    if any(d1_values):
+        if not all(d1_values) or len(token) < 32:
+            raise RuntimeError("Cloudflare D1 environment variables are incomplete")
+        connection = D1Connection(account_id, database_id, token)
         try:
             connection.execute("""
                 CREATE TABLE IF NOT EXISTS devices (
@@ -131,15 +153,13 @@ def database_connection():
                     created_at INTEGER NOT NULL,
                     last_seen INTEGER NOT NULL,
                     revoked_at INTEGER
-                )
-            """)
-            connection.execute("""
+                );
                 CREATE TABLE IF NOT EXISTS pairing_codes (
                     code_hash TEXT PRIMARY KEY,
                     created_at INTEGER NOT NULL,
                     expires_at INTEGER NOT NULL,
                     used_at INTEGER
-                )
+                );
             """)
             yield connection
             connection.commit()
@@ -150,7 +170,7 @@ def database_connection():
             connection.close()
         return
 
-    # Local development and CI only. Railway production is configured with D1.
+    # Local development and CI only. Production uses the Cloudflare D1 REST API.
     data_root = Path(os.environ.get("FREEFALL_GATEWAY_DATA", "/data"))
     data_root.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(str(data_root / "freefall-devices.sqlite3"), timeout=10)
@@ -360,7 +380,7 @@ async def health(_request):
             row = db.execute("SELECT 1 AS ok").fetchone()
         if not row or int(row["ok"]) != 1:
             raise sqlite3.OperationalError("registry health query failed")
-        registry = "cloudflare-d1" if os.environ.get("FREEFALL_D1_URL") else "sqlite-local"
+        registry = "cloudflare-d1" if os.environ.get("CLOUDFLARE_API_TOKEN") else "sqlite-local"
         return JSONResponse({
             "ok": True,
             "service": "freefall-android-gateway",
