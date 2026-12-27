@@ -160,7 +160,7 @@ class FreefallConnection(
                                     RegexOption.IGNORE_CASE
                                 ).matchEntire(line)
                                 val typed = Regex(
-                                    "^type\\s+\\"((?:\\\\\\\\.|[^\\"\\\\\\\\])*)\\"$",
+                                    """^type\\s+"((?:\\\\.|[^"\\\\])*)"$""",
                                     setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
                                 ).matchEntire(line)
                                 val pending = when {
@@ -246,8 +246,8 @@ class FreefallConnection(
     }
 
     private fun unescapeCommandText(value: String): String {
-        return value.replace("\\\\n", "\\n").replace("\\\\t", "\\t")
-            .replace("\\\\\"", "\"").replace("\\\\\\\\", "\\\\")
+        return value.replace("\\n", "\n").replace("\\t", "\t")
+            .replace("\\\"", "\"").replace("\\\\", "\\")
     }
 
     fun sendJpegFrame(jpeg: ByteArray, width: Int, height: Int, scale: Float): Boolean {
