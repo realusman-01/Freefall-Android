@@ -15,11 +15,13 @@ data class PendingDeviceAction(
     val y: Int = 0,
     val text: String = "",
     val rawLine: String = "",
-    val frameSeq: Int = -1
+    val frameSeq: Int = -1,
+    val packageName: String = ""
 ) {
     fun reviewText(): String = when (kind) {
         "tap" -> "Tap screen at x=$x, y=$y (mode: $mode)"
         "type" -> "Type into the currently focused text field: $text (mode: $mode)"
+        "open_app" -> "Open installed app: $packageName (mode: $mode)"
         else -> "Not supported by the Android client: $rawLine"
     }
 }
@@ -35,6 +37,25 @@ object AccessibilityBridge {
     fun isEnabled(): Boolean = activeService != null
 
     fun currentService(): FreefallAccessibilityService? = activeService
+
+    fun openInstalledApp(context: android.content.Context, packageName: String, callback: (Boolean, String) -> Unit) {
+        if (!packageName.matches(Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+"))) {
+            callback(false, "App launch rejected: invalid package name.")
+            return
+        }
+        val launchIntent = context.packageManager.getLaunchIntentForPackage(packageName)
+        if (launchIntent == null) {
+            callback(false, "App is not installed or has no launch screen: $packageName")
+            return
+        }
+        try {
+            launchIntent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(launchIntent)
+            callback(true, "Opened $packageName.")
+        } catch (error: Exception) {
+            callback(false, "Could not open $packageName: ${error.message ?: "Android rejected the launch."}")
+        }
+    }
 
     fun approve(action: PendingDeviceAction, callback: (Boolean, String) -> Unit) {
         val service = activeService
