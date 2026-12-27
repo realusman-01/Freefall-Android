@@ -43,10 +43,14 @@ jobs:
           curl -fsS http://127.0.0.1:8000/healthz
           curl -fsS -H "Authorization: Bearer $OWNER_KEY" \
             http://127.0.0.1:8000/api/providers | grep -F '"fake:demo"'
-          PAIR_RESPONSE=$(curl -fsS -X POST \
+          CODE_RESPONSE=$(curl -fsS -X POST \
             -H "Authorization: Bearer $OWNER_KEY" \
+            http://127.0.0.1:8000/api/pairing-codes)
+          PAIRING_CODE=$(printf '%s' "$CODE_RESPONSE" | python3 -c 'import json,sys; print(json.load(sys.stdin)["pairing_code"])')
+          test -n "$PAIRING_CODE"
+          PAIR_RESPONSE=$(curl -fsS -X POST \
             -H "Content-Type: application/json" \
-            -d '{"device_id":"5b6d8f1c-4e21-4b0c-8a7a-2c93b0e3f111","device_name":"CI Android"}' \
+            -d "{\"pairing_code\":\"$PAIRING_CODE\",\"device_id\":\"5b6d8f1c-4e21-4b0c-8a7a-2c93b0e3f111\",\"device_name\":\"CI Android\"}" \
             http://127.0.0.1:8000/api/pair)
           DEVICE_TOKEN=$(printf '%s' "$PAIR_RESPONSE" | python3 -c 'import json,sys; print(json.load(sys.stdin)["device_token"])')
           test -n "$DEVICE_TOKEN"
@@ -57,11 +61,23 @@ jobs:
             -H "Authorization: Bearer invalid-device-token" \
             http://127.0.0.1:8000/api/providers)
           test "$INVALID_STATUS" = "401"
+          REUSE_STATUS=$(curl -s -o /dev/null -w "%{http_code}" -X POST \
+            -H "Content-Type: application/json" \
+            -d "{\"pairing_code\":\"$PAIRING_CODE\",\"device_id\":\"5b6d8f1c-4e21-4b0c-8a7a-2c93b0e3f111\",\"device_name\":\"CI Android\"}" \
+            http://127.0.0.1:8000/api/pair)
+          test "$REUSE_STATUS" = "401"
+          DEVICE_ID=$(printf '%s' "$PAIR_RESPONSE" | python3 -c 'import json,sys; print(json.load(sys.stdin)["device_id"])')
+          curl -fsS -H "Authorization: Bearer $OWNER_KEY" \
+            http://127.0.0.1:8000/api/devices | grep -F "$DEVICE_ID"
+          curl -fsS -X POST -H "Authorization: Bearer $OWNER_KEY" \
+            "http://127.0.0.1:8000/api/devices/$DEVICE_ID/revoke" | grep -F '"ok":true'
+          REVOKED_STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
+            -H "Authorization: Bearer $DEVICE_TOKEN" \
+            http://127.0.0.1:8000/api/providers)
+          test "$REVOKED_STATUS" = "401"
           PAIR_STATUS=$(curl -s -o /dev/null -w "%{http_code}" -X POST \
             -H "Authorization: Bearer invalid-owner-key" \
-            -H "Content-Type: application/json" \
-            -d '{"device_id":"5b6d8f1c-4e21-4b0c-8a7a-2c93b0e3f111","device_name":"CI Android"}' \
-            http://127.0.0.1:8000/api/pair)
+            http://127.0.0.1:8000/api/pairing-codes)
           test "$PAIR_STATUS" = "401"
 
       - name: Print container logs on failure
