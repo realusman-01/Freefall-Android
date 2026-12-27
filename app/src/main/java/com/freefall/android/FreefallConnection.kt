@@ -42,6 +42,9 @@ class FreefallConnection(
     @Volatile
     private var latest = ConnectionState()
 
+    @Volatile
+    private var sessionId: String? = null
+
     private fun publish(state: ConnectionState) {
         latest = state
         mainHandler.post { onState(state) }
@@ -49,6 +52,7 @@ class FreefallConnection(
 
     fun connect(endpoint: String, accessToken: String, provider: String) {
         disconnect(updateUi = false)
+        sessionId = null
 
         val uri = try {
             URI(endpoint.trim())
@@ -116,6 +120,7 @@ class FreefallConnection(
                             }
                         }
                         "session.created" -> {
+                            sessionId = data.optString("session").takeIf { it.isNotBlank() }
                             val brain = data.optString("brain")
                             val provider = data.optString("provider")
                             val decider = data.optString("decider")
@@ -177,6 +182,7 @@ class FreefallConnection(
             .put("type", "input.text.append")
             .put("id", UUID.randomUUID().toString())
             .put("ts", System.currentTimeMillis() / 1000.0)
+            .put("session", sessionId)
             .put("data", JSONObject().put("text", clean))
         return activeSocket.send(envelope.toString())
     }
@@ -184,6 +190,7 @@ class FreefallConnection(
     fun disconnect(updateUi: Boolean = true) {
         socket?.close(1000, "user disconnected")
         socket = null
+        sessionId = null
         if (updateUi) publish(ConnectionState(status = "Disconnected"))
     }
 }
