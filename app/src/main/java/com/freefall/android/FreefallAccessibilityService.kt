@@ -16,8 +16,8 @@ data class PendingDeviceAction(
     val text: String = ""
 ) {
     fun reviewText(): String = when (kind) {
-        "tap" -> "Tap screen at x=$x, y=$y"
-        "type" -> "Type into the currently focused text field: $text"
+        "tap" -> "Tap screen at x=$x, y=$y (mode: $mode)"
+        "type" -> "Type into the currently focused text field: $text (mode: $mode)"
         else -> "Unsupported action"
     }
 }
