@@ -46,7 +46,7 @@ class FreefallConnection(
         mainHandler.post { onState(state) }
     }
 
-    fun connect(endpoint: String, accessToken: String) {
+    fun connect(endpoint: String, accessToken: String, provider: String) {
         disconnect(updateUi = false)
 
         val uri = try {
@@ -57,7 +57,7 @@ class FreefallConnection(
         }
 
         if (uri.scheme != "wss" || uri.host.isNullOrBlank() ||
-            uri.path != "/v1/session" || uri.userInfo != null) {
+            uri.path != "/v1/session" || uri.userInfo != null || uri.query != null) {
             publish(ConnectionState(
                 status = "Use a valid wss:// gateway URL ending exactly in /v1/session."
             ))
@@ -71,8 +71,9 @@ class FreefallConnection(
 
         publish(ConnectionState(status = "Connecting securely..."))
 
+        val providerQuery = java.net.URLEncoder.encode(provider, Charsets.UTF_8.name())
         val request = Request.Builder()
-            .url(endpoint.trim())
+            .url(endpoint.trim() + "?provider=" + providerQuery)
             .header("Authorization", "Bearer $accessToken")
             .build()
 
