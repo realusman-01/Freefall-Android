@@ -88,6 +88,8 @@ class GeminiLiveVoiceController(
                 )
                 val setupConfig = JSONObject()
                     .put("model", "models/gemini-live-2.5-flash-native-audio")
+                    .put("inputAudioTranscription", JSONObject())
+                    .put("outputAudioTranscription", JSONObject())
                     .put("generationConfig", JSONObject()
                         .put("responseModalities", JSONArray().put("AUDIO"))
                         .put("speechConfig", JSONObject()
@@ -279,6 +281,17 @@ class GeminiLiveVoiceController(
     }
 
     fun isActive(): Boolean = active.get()
+
+    fun sendContextText(text: String): Boolean {
+        val clean = text.trim().take(6000)
+        if (clean.isEmpty() || !active.get()) return false
+        val message = JSONObject().put("clientContent", JSONObject()
+            .put("turns", JSONArray().put(JSONObject()
+                .put("role", "user")
+                .put("parts", JSONArray().put(JSONObject().put("text", "Update from the Android device agent: $clean")))))
+            .put("turnComplete", true))
+        return socket?.send(message.toString()) == true
+    }
 
     fun release() {
         stop()
