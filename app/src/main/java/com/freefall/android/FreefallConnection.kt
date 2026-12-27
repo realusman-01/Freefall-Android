@@ -10,7 +10,11 @@ import okhttp3.WebSocketListener
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
+import okio.ByteString
 import java.util.concurrent.TimeUnit
 
 data class ConnectionState(
@@ -30,6 +34,13 @@ class FreefallConnection(
     private val onAssistantText: (String) -> Unit,
     private val onPendingAction: (PendingDeviceAction) -> Unit
 ) {
+    private val frameSequence = AtomicInteger(0)
+
+    init {
+        FrameRelay.attach { jpeg, width, height, scale ->
+            sendJpegFrame(jpeg, width, height, scale)
+        }
+    }
     private val mainHandler = Handler(Looper.getMainLooper())
     private val client = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
@@ -51,7 +62,15 @@ class FreefallConnection(
         mainHandler.post { onState(state) }
     }
 
-    fun connect(endpoint: String, accessToken: String, provider: String) {
+    fun connect(
+        endpoint: String,
+        accessToken: String,
+        provider: String,
+        controlEnabled: Boolean,
+        screenWidth: Int,
+        screenHeight: Int,
+        density: Float
+    ) {
         disconnect(updateUi = false)
         sessionId = null
 
@@ -85,10 +104,25 @@ class FreefallConnection(
 
         socket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                val selectedMode = if (controlEnabled) "drive" else "dry-run"
+                val displays = JSONArray().put(
+                    JSONObject()
+                        .put("id", 1)
+                        .put("width_pt", screenWidth / density.coerceAtLeast(1f))
+                        .put("height_pt", screenHeight / density.coerceAtLeast(1f))
+                        .put("scale", density.coerceAtLeast(1f))
+                        .put("origin", JSONArray().put(0).put(0))
+                )
+                val modes = JSONArray().put("dry-run")
+                if (controlEnabled) modes.put("drive")
                 val data = JSONObject()
-                    .put("client", "Freefall-Android/0.1.0")
-                    .put("mode", "dry-run")
-                    .put("modes", JSONArray().put("dry-run"))
+                    .put("client", "Freefall-Android/0.2.0")
+                    .put("mode", selectedMode)
+                    .put("modes", modes)
+                    .put("input_backend", "android-accessibility")
+                    .put("capture", "screen")
+                    .put("displays", displays)
+                    .put("drive_consent", controlEnabled)
                     .put("capabilities", JSONArray())
                     .put("confirmations", true)
                     .put("app_notes", false)
@@ -121,21 +155,33 @@ class FreefallConnection(
                                 val cmdId = command.optString("cmd_id")
                                 val line = command.optString("line").trim()
                                 val commandMode = command.optString("mode", "dry-run")
-                                val tap = Regex("^click\\s+(\\d{1,5})\\s+(\\d{1,5})$", RegexOption.IGNORE_CASE).matchEntire(line)
-                                val type = Regex("^type\\s+(.{1,300})$", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)).matchEntire(line)
+                                val click = Regex(
+                                    "^click\\s+(-?\\d+(?:\\.\\d+)?)\\s+(-?\\d+(?:\\.\\d+)?)(?:\\s+(left|right|middle))?$",
+                                    RegexOption.IGNORE_CASE
+                                ).matchEntire(line)
+                                val typed = Regex(
+                                    "^type\\s+\\"((?:\\\\\\\\.|[^\\"\\\\\\\\])*)\\"$",
+                                    setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+                                ).matchEntire(line)
                                 val pending = when {
-                                    tap != null -> PendingDeviceAction(
-                                        id = cmdId, kind = "tap", mode = commandMode,
-                                        x = tap.groupValues[1].toInt(),
-                                        y = tap.groupValues[2].toInt()
-                                    )
-                                    type != null -> PendingDeviceAction(
+                                    click != null && (click.groupValues[3].isBlank() || click.groupValues[3].equals("left", true)) ->
+                                        PendingDeviceAction(
+                                            id = cmdId, kind = "tap", mode = commandMode,
+                                            x = click.groupValues[1].toDouble().toInt(),
+                                            y = click.groupValues[2].toDouble().toInt(),
+                                            rawLine = line
+                                        )
+                                    typed != null -> PendingDeviceAction(
                                         id = cmdId, kind = "type", mode = commandMode,
-                                        text = type.groupValues[1]
+                                        text = unescapeCommandText(typed.groupValues[1]),
+                                        rawLine = line
                                     )
-                                    else -> null
+                                    else -> PendingDeviceAction(
+                                        id = cmdId, kind = "unsupported", mode = commandMode,
+                                        rawLine = line
+                                    )
                                 }
-                                if (pending != null) mainHandler.post { onPendingAction(pending) }
+                                if (cmdId.isNotBlank()) mainHandler.post { onPendingAction(pending) }
                             }
                         }
                         "say" -> {
@@ -150,7 +196,7 @@ class FreefallConnection(
                             val provider = data.optString("provider")
                             val decider = data.optString("decider")
                             publish(ConnectionState(
-                                status = "Session established. Dry-run mode is active.",
+                                status = if (controlEnabled) "Session established. Drive mode is active; every action still requires your approval." else "Session established. Dry-run mode is active.",
                                 brain = brain,
                                 provider = provider,
                                 decider = decider,
@@ -199,6 +245,41 @@ class FreefallConnection(
         })
     }
 
+    private fun unescapeCommandText(value: String): String {
+        return value.replace("\\\\n", "\\n").replace("\\\\t", "\\t")
+            .replace("\\\\\"", "\"").replace("\\\\\\\\", "\\\\")
+    }
+
+    fun sendJpegFrame(jpeg: ByteArray, width: Int, height: Int, scale: Float): Boolean {
+        if (!latest.connected || sessionId.isNullOrBlank() || jpeg.isEmpty()) return false
+        val activeSocket = socket ?: return false
+        val sequence = frameSequence.incrementAndGet()
+        val timestamp = System.currentTimeMillis() / 1000.0
+        val metadata = JSONObject()
+            .put("type", "media.frame.meta")
+            .put("id", UUID.randomUUID().toString())
+            .put("ts", timestamp)
+            .put("session", sessionId)
+            .put("data", JSONObject()
+                .put("seq", sequence)
+                .put("width", width)
+                .put("height", height)
+                .put("display", 1)
+                .put("scale", scale.toDouble())
+                .put("changed_rect", JSONArray())
+                .put("captured", timestamp))
+        if (!activeSocket.send(metadata.toString())) return false
+        val header = ByteBuffer.allocate(13).order(ByteOrder.BIG_ENDIAN)
+            .put(1.toByte())
+            .putDouble(timestamp)
+            .putInt(sequence)
+            .array()
+        val frame = ByteArray(header.size + jpeg.size)
+        System.arraycopy(header, 0, frame, 0, header.size)
+        System.arraycopy(jpeg, 0, frame, header.size, jpeg.size)
+        return activeSocket.send(ByteString.of(*frame))
+    }
+
     fun sendText(text: String): Boolean {
         val clean = text.trim()
         if (clean.isEmpty() || !latest.connected) return false
@@ -233,6 +314,7 @@ class FreefallConnection(
     fun disconnect(updateUi: Boolean = true) {
         socket?.close(1000, "user disconnected")
         socket = null
+        FrameRelay.detach()
         sessionId = null
         if (updateUi) publish(ConnectionState(status = "Disconnected"))
     }
