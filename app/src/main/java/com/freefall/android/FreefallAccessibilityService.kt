@@ -14,7 +14,8 @@ data class PendingDeviceAction(
     val x: Int = 0,
     val y: Int = 0,
     val text: String = "",
-    val rawLine: String = ""
+    val rawLine: String = "",
+    val frameSeq: Int = -1
 ) {
     fun reviewText(): String = when (kind) {
         "tap" -> "Tap screen at x=$x, y=$y (mode: $mode)"
