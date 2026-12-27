@@ -347,7 +347,19 @@ document.getElementById('refresh').onclick=loadDevices;
 
 
 async def health(_request):
-    return JSONResponse({"ok": True, "service": "freefall-android-gateway"})
+    try:
+        with database_connection() as db:
+            row = db.execute("SELECT 1 AS ok").fetchone()
+        if not row or int(row["ok"]) != 1:
+            raise sqlite3.OperationalError("registry health query failed")
+        registry = "cloudflare-d1" if os.environ.get("FREEFALL_D1_URL") else "sqlite-local"
+        return JSONResponse({
+            "ok": True,
+            "service": "freefall-android-gateway",
+            "registry": registry,
+        })
+    except (RuntimeError, sqlite3.Error, OSError, KeyError, TypeError, ValueError):
+        return JSONResponse({"ok": False, "error": "device registry unavailable"}, status_code=503)
 
 
 async def create_pairing_code_route(request):
