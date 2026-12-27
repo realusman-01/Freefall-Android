@@ -60,14 +60,14 @@ class FreefallAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
-    fun inspectVisibleWindow(maxNodes: Int = 60): List<String> {
+    fun inspectVisibleWindow(maxNodes: Int = 60, includeText: Boolean = true): List<String> {
         val root = rootInActiveWindow ?: return listOf("No active accessibility window is available.")
         val rows = ArrayList<String>()
         fun visit(node: AccessibilityNodeInfo?, depth: Int) {
             if (node == null || rows.size >= maxNodes || depth > 6) return
             val indent = "  ".repeat(depth)
             val className = node.className?.toString()?.substringAfterLast('.') ?: "View"
-            val label = when {
+            val label = if (!includeText) "" else when {
                 node.isPassword -> "[password field hidden]"
                 node.text?.isNotBlank() == true -> node.text.toString().replace(Regex("\\s+"), " ").take(90)
                 node.contentDescription?.isNotBlank() == true -> node.contentDescription.toString().replace(Regex("\\s+"), " ").take(90)
