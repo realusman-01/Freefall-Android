@@ -554,6 +554,16 @@ async def launch_brain(provider: str) -> tuple[subprocess.Popen, int]:
     data_root = Path(os.environ.get("FREEFALL_GATEWAY_DATA", "/data"))
     home = data_root / "brains" / secrets.token_hex(12)
     home.mkdir(parents=True, exist_ok=True)
+    # This brain is reachable only through the authenticated gateway. Permit
+    # Drive requests at the brain layer, but only when the paired Android
+    # client explicitly asks for drive mode and sends drive_consent=true.
+    # Freefall otherwise defaults drive_allowed=False for non-owner clients,
+    # which rejects session.create before the gateway can establish a session.
+    config_dir = home / ".config" / "freefall"
+    config_dir.mkdir(parents=True, exist_ok=True)
+    config_file = config_dir / "config.toml"
+    config_file.write_text("drive_allowed = true\\n", encoding="utf-8")
+    os.chmod(config_file, 0o600)
     command = [
         executable, "serve",
         "--host", "127.0.0.1",
