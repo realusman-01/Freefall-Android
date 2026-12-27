@@ -2,6 +2,7 @@ package com.freefall.android
 
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -14,6 +15,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.ConcurrentHashMap
 import okio.ByteString
 import java.util.concurrent.TimeUnit
 
@@ -35,6 +37,7 @@ class FreefallConnection(
     private val onPendingAction: (PendingDeviceAction) -> Unit
 ) {
     private val frameSequence = AtomicInteger(0)
+    private val frameTimes = ConcurrentHashMap<Int, Long>()
 
     init {
         FrameRelay.attach { jpeg, width, height, scale ->
@@ -158,6 +161,7 @@ class FreefallConnection(
                                 val cmdId = command.optString("cmd_id")
                                 val line = command.optString("line").trim()
                                 val commandMode = command.optString("mode", "dry-run")
+                                val sourceFrame = command.optInt("frame_seq", data.optInt("frame_seq", -1))
                                 val click = Regex(
                                     "^click\\s+(-?\\d+(?:\\.\\d+)?)\\s+(-?\\d+(?:\\.\\d+)?)(?:\\s+(left|right|middle))?$",
                                     RegexOption.IGNORE_CASE
@@ -172,16 +176,16 @@ class FreefallConnection(
                                             id = cmdId, kind = "tap", mode = commandMode,
                                             x = click.groupValues[1].toDouble().toInt(),
                                             y = click.groupValues[2].toDouble().toInt(),
-                                            rawLine = line
+                                            rawLine = line, frameSeq = sourceFrame
                                         )
                                     typed != null -> PendingDeviceAction(
                                         id = cmdId, kind = "type", mode = commandMode,
                                         text = unescapeCommandText(typed.groupValues[1]),
-                                        rawLine = line
+                                        rawLine = line, frameSeq = sourceFrame
                                     )
                                     else -> PendingDeviceAction(
                                         id = cmdId, kind = "unsupported", mode = commandMode,
-                                        rawLine = line
+                                        rawLine = line, frameSeq = sourceFrame
                                     )
                                 }
                                 if (cmdId.isNotBlank()) mainHandler.post { onPendingAction(pending) }
@@ -258,6 +262,9 @@ class FreefallConnection(
         val activeSocket = socket ?: return false
         val sequence = frameSequence.incrementAndGet()
         val timestamp = System.currentTimeMillis() / 1000.0
+        frameTimes[sequence] = SystemClock.elapsedRealtime()
+        val cutoff = SystemClock.elapsedRealtime() - 10_000L
+        frameTimes.entries.removeAll { it.value < cutoff }
         val metadata = JSONObject()
             .put("type", "media.frame.meta")
             .put("id", UUID.randomUUID().toString())
@@ -281,6 +288,12 @@ class FreefallConnection(
         System.arraycopy(header, 0, frame, 0, header.size)
         System.arraycopy(jpeg, 0, frame, header.size, jpeg.size)
         return activeSocket.send(ByteString.of(*frame))
+    }
+
+    fun isFrameRecent(sequence: Int): Boolean {
+        if (sequence < 0) return false
+        val capturedAt = frameTimes[sequence] ?: return false
+        return SystemClock.elapsedRealtime() - capturedAt <= 5_000L
     }
 
     fun sendText(text: String): Boolean {
