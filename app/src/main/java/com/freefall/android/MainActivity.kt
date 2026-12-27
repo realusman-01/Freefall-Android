@@ -426,17 +426,25 @@ private fun FreefallHome() {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Button(
                                         onClick = {
-                                            AccessibilityBridge.approve(action) { ok, message ->
-                                                actionStatus = message
-                                                connection.sendCommandResult(
-                                                    action.id, ok,
-                                                    if (ok) null else "android_action_failed"
-                                                )
-                                                if (ok && pendingActions.isNotEmpty()) pendingActions.removeAt(0)
-                                                accessibilityEnabled = AccessibilityBridge.isEnabled()
+                                            if (!captureActive || !connection.isFrameRecent(action.frameSeq)) {
+                                                connection.sendCommandResult(action.id, false, "stale_frame")
+                                                if (pendingActions.isNotEmpty()) pendingActions.removeAt(0)
+                                                actionStatus = "Action rejected because its screen frame is no longer current."
+                                            } else {
+                                                AccessibilityBridge.approve(action) { ok, message ->
+                                                    actionStatus = message
+                                                    connection.sendCommandResult(
+                                                        action.id, ok,
+                                                        if (ok) null else "android_action_failed"
+                                                    )
+                                                    if (ok && pendingActions.isNotEmpty()) pendingActions.removeAt(0)
+                                                    accessibilityEnabled = AccessibilityBridge.isEnabled()
+                                                }
                                             }
                                         },
-                                        enabled = accessibilityEnabled && action.kind in setOf("tap", "type") && action.mode == "drive",
+                                        enabled = accessibilityEnabled && captureActive &&
+                                            action.kind in setOf("tap", "type") &&
+                                            action.mode == "drive" && action.frameSeq >= 0,
                                         modifier = Modifier.weight(1f)
                                     ) { Text("Approve action") }
                                     OutlinedButton(
