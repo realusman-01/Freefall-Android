@@ -184,6 +184,7 @@ private fun FreefallHome(
     }
 
     val connectionRef = remember { arrayOfNulls<FreefallConnection>(1) }
+    val liveVoiceRef = remember { arrayOfNulls<GeminiLiveVoiceController>(1) }
     fun finishAction(action: PendingDeviceAction, ok: Boolean, message: String, error: String? = null) {
         actionStatus = message
         connectionRef[0]?.sendCommandResult(action.id, ok, if (ok) null else error ?: "android_action_failed")
@@ -279,7 +280,12 @@ private fun FreefallHome(
             onState = { newState -> connectionState = newState },
             onAssistantText = { reply ->
                 chatLines.add(ChatLine(reply, false))
-                if (speechOutputReady) speechEngine?.speak(reply, TextToSpeech.QUEUE_FLUSH, null, "freefall-${System.currentTimeMillis()}")
+                val liveVoice = liveVoiceRef[0]
+                if (liveVoice?.isActive() == true) {
+                    liveVoice.sendContextText(reply)
+                } else if (speechOutputReady) {
+                    speechEngine?.speak(reply, TextToSpeech.QUEUE_FLUSH, null, "freefall-${System.currentTimeMillis()}")
+                }
             },
             onPendingAction = onPending@{ action ->
                 val activityVisible = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
@@ -307,6 +313,7 @@ private fun FreefallHome(
             onDeviceTask = { task -> connectionRef[0]?.sendText(task) == true }
         )
     }
+    liveVoiceRef[0] = liveVoiceController
     DisposableEffect(liveVoiceController) {
         onDispose { liveVoiceController.release() }
     }
