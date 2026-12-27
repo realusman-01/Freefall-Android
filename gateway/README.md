@@ -13,7 +13,9 @@ to 127.0.0.1 and is stopped when its client disconnects.
 - `FREEFALL_ALLOWED_PROVIDERS`: comma-separated exact `vendor:model` specs.
 - Provider key(s), for example `OPENROUTER_API_KEY`, `OPENAI_API_KEY`,
   `ANTHROPIC_API_KEY`, or `GEMINI_API_KEY`, as required by the chosen specs.
-- `FREEFALL_GATEWAY_DATA=/data`: persistent writable volume mounted at `/data`. The SQLite device registry and one-time pairing codes are stored here.
+- `FREEFALL_D1_URL`: HTTPS endpoint for the authenticated Cloudflare D1 bridge (`https://<worker>.workers.dev/v1/sql`).
+- `FREEFALL_D1_TOKEN`: private shared secret used only between Railway Gateway and the Cloudflare Worker. Keep it in Railway variables and Cloudflare Worker secrets. Never put it in the APK or source control.
+- Local development and CI may omit both D1 variables and use SQLite under `FREEFALL_GATEWAY_DATA` (default `/data`). Production Railway must set both D1 variables; it then uses Cloudflare D1 instead of a Railway volume.
 - Optional: `FREEFALL_MAX_SESSIONS=3`, `FREEFALL_DECIDER=local`.
 
 Only provider API key and base URL variables for supported vendors are passed
@@ -48,7 +50,7 @@ Do not expose the upstream brain port. Configure the Android app with the public
 - `WSS /v1/session?provider=vendor:model`: authenticated Freefall protocol v1
   proxy. Accepts the owner key or a valid signed device token. Provider must exactly match the server allowlist.
 
-Device tokens are HMAC-SHA256 signed with the owner key and expire after 90 days. The SQLite device registry records each device and its revocation state. A persistent Railway volume must be mounted at `/data`; without it, the registry is lost on container replacement. Rotating `FREEFALL_GATEWAY_TOKEN` invalidates every previously issued device token. Unpairing locally removes the credential from that phone; use the owner portal/API to remotely revoke copied credentials.
+Device tokens are HMAC-SHA256 signed with the owner key and expire after 90 days. The Cloudflare D1 registry records each device and its revocation state. In production, the authenticated Worker bridge forwards parameterized SQL to D1, so the Railway container needs no persistent volume. Local development and CI use SQLite when the D1 variables are absent. Rotating `FREEFALL_GATEWAY_TOKEN` invalidates every previously issued device token. Unpairing locally removes the credential from that phone; use the owner portal/API to remotely revoke copied credentials.
 
 ## Limitations
 
