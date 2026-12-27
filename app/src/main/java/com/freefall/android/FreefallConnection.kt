@@ -136,7 +136,7 @@ class FreefallConnection(
                     .put("capture", "screen")
                     .put("displays", displays)
                     .put("drive_consent", controlEnabled)
-                    .put("capabilities", JSONArray().put("tap").put("type").put("open_app"))
+                    .put("capabilities", JSONArray().put("tap").put("type").put("open_app").put("click_text"))
                     .put("confirmations", true)
                     .put("app_notes", false)
 
