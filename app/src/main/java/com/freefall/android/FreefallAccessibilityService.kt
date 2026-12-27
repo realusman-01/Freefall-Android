@@ -3,6 +3,14 @@ package com.freefall.android
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.graphics.Path
+import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.text.InputType
@@ -39,6 +47,9 @@ object AccessibilityBridge {
     fun isEnabled(): Boolean = activeService != null
 
     fun currentService(): FreefallAccessibilityService? = activeService
+
+    fun showApprovalOverlay(action: PendingDeviceAction, onApprove: () -> Unit, onReject: () -> Unit): Boolean =
+        activeService?.showApprovalOverlay(action, onApprove, onReject) ?: false
 
     fun openInstalledApp(context: android.content.Context, packageName: String, callback: (Boolean, String) -> Unit) {
         if (!packageName.matches(Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+"))) {
@@ -97,6 +108,78 @@ object AccessibilityBridge {
 }
 
 class FreefallAccessibilityService : AccessibilityService() {
+    private var approvalOverlay: View? = null
+
+    fun showApprovalOverlay(action: PendingDeviceAction, onApprove: () -> Unit, onReject: () -> Unit): Boolean {
+        val manager = getSystemService(WINDOW_SERVICE) as WindowManager
+        approvalOverlay?.let { old -> runCatching { manager.removeView(old) } }
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            background = GradientDrawable().apply {
+                setColor(android.graphics.Color.rgb(24, 32, 45))
+                cornerRadius = dp(18).toFloat()
+                setStroke(dp(1), android.graphics.Color.rgb(92, 122, 160))
+            }
+            elevation = dp(12).toFloat()
+        }
+        panel.addView(TextView(this).apply {
+            text = "FREEFALL ACTION APPROVAL"
+            setTextColor(android.graphics.Color.rgb(160, 195, 245))
+            textSize = 12f
+        })
+        panel.addView(TextView(this).apply {
+            text = action.reviewText()
+            setTextColor(android.graphics.Color.WHITE)
+            textSize = 15f
+            setPadding(0, dp(8), 0, dp(10))
+        })
+        val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val approve = Button(this).apply {
+            text = "Approve"
+            isEnabled = action.mode == "drive" && action.kind in setOf("tap", "type", "open_app", "open_app_name")
+            setOnClickListener {
+                removeApprovalOverlay()
+                onApprove()
+            }
+        }
+        val reject = Button(this).apply {
+            text = "Reject"
+            setOnClickListener {
+                removeApprovalOverlay()
+                onReject()
+            }
+        }
+        buttons.addView(approve, LinearLayout.LayoutParams(0, dp(48), 1f))
+        buttons.addView(reject, LinearLayout.LayoutParams(0, dp(48), 1f))
+        panel.addView(buttons)
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            y = dp(36)
+        }
+        return try {
+            manager.addView(panel, params)
+            approvalOverlay = panel
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun removeApprovalOverlay() {
+        val old = approvalOverlay ?: return
+        approvalOverlay = null
+        runCatching { (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(old) }
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         AccessibilityBridge.attach(this)
@@ -106,6 +189,7 @@ class FreefallAccessibilityService : AccessibilityService() {
     override fun onInterrupt() = Unit
 
     override fun onDestroy() {
+        removeApprovalOverlay()
         AccessibilityBridge.detach(this)
         super.onDestroy()
     }
