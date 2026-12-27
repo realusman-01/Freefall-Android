@@ -583,7 +583,10 @@ async def launch_brain(provider: str) -> tuple[subprocess.Popen, int]:
         command,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        # Freefall writes scrubbed planner/provider diagnostics to stderr.
+        # Forward them to Railway logs instead of silently discarding the
+        # only evidence when a task remains in Thinking.
+        stderr=None,
         env=brain_environment(provider, home),
         close_fds=True,
     )
@@ -776,11 +779,31 @@ async def live_session(websocket: WebSocket):
                             await live.send(event["bytes"])
 
                 async def gemini_to_phone():
-                    async for message in live:
-                        if isinstance(message, str):
-                            await websocket.send_text(message)
-                        else:
-                            await websocket.send_bytes(message)
+                    try:
+                        async for message in live:
+                            if isinstance(message, str):
+                                await websocket.send_text(message)
+                            else:
+                                await websocket.send_bytes(message)
+                    except WebSocketDisconnect:
+                        raise
+                    except Exception as exc:
+                        # Upstream closes (for example INVALID_ARGUMENT 1007)
+                        # must reach Android. Never include the upstream URL,
+                        # which contains the API key.
+                        received = getattr(exc, "rcvd", None)
+                        close_code = getattr(received, "code", None)
+                        close_reason = str(getattr(received, "reason", "") or "")
+                        detail = f"Gemini Live upstream closed (code {close_code or 'unknown'})."
+                        if close_reason:
+                            detail += " " + close_reason[:180]
+                        with suppress(Exception):
+                            await websocket.send_json({
+                                "gatewayError": {
+                                    "message": detail,
+                                    "status": int(close_code) if isinstance(close_code, int) else 0,
+                                }
+                            })
 
                 tasks = {
                     asyncio.create_task(phone_to_gemini()),
