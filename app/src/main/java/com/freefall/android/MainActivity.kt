@@ -23,29 +23,48 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 class MainActivity : ComponentActivity() {
+    private var pairingLinkCode by mutableStateOf("")
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pairingLinkCode = intent?.data
+            ?.takeIf { it.scheme == "freefall" && it.host == "pair" }
+            ?.getQueryParameter("code").orEmpty()
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(
                 primary = Color(0xFF8AB4F8),
                 background = Color(0xFF0B0D12),
                 surface = Color(0xFF151922)
-            )) { FreefallHome() }
+            )) {
+                FreefallHome(
+                    pairingCode = pairingLinkCode,
+                    onPairingCodeConsumed = { pairingLinkCode = "" }
+                )
+            }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        pairingLinkCode = intent.data
+            ?.takeIf { it.scheme == "freefall" && it.host == "pair" }
+            ?.getQueryParameter("code").orEmpty()
     }
 }
 
 private data class ChatLine(val text: String, val fromUser: Boolean)
 
 @Composable
-private fun FreefallHome() {
+private fun FreefallHome(
+    pairingCode: String,
+    onPairingCodeConsumed: () -> Unit
+) {
     val context = LocalContext.current
-    var ownerKey by remember { mutableStateOf("") }
     var deviceToken by remember { mutableStateOf(DeviceCredentialStore.loadToken(context).orEmpty()) }
     var pairingStatus by remember { mutableStateOf(if (deviceToken.isBlank()) "This phone is not paired." else "This phone is paired securely.") }
     var pairingInProgress by remember { mutableStateOf(false) }
@@ -131,6 +150,30 @@ private fun FreefallHome() {
     }
 
     connectionRef[0] = connection
+
+    LaunchedEffect(pairingCode) {
+        if (pairingCode.isNotBlank() && deviceToken.isBlank() && !pairingInProgress) {
+            pairingInProgress = true
+            pairingStatus = "Pairing this phone securely..."
+            GatewayApi.pairWithCode(
+                pairingCode,
+                DeviceCredentialStore.deviceId(context),
+                DeviceCredentialStore.deviceName()
+            ) { result, error ->
+                pairingInProgress = false
+                if (error != null || result == null) {
+                    pairingStatus = error ?: "Pairing failed."
+                } else {
+                    DeviceCredentialStore.saveToken(context, result.deviceToken)
+                    deviceToken = result.deviceToken
+                    pairingStatus = "Paired: ${result.deviceName}. Credential expires in ${result.expiresInDays} days."
+                }
+                onPairingCodeConsumed()
+            }
+        } else if (pairingCode.isNotBlank()) {
+            onPairingCodeConsumed()
+        }
+    }
 
     LaunchedEffect(deviceToken) {
         if (deviceToken.isNotBlank()) {
@@ -312,46 +355,27 @@ private fun FreefallHome() {
                         fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "Pair once with your Railway owner key. The key is used only for this exchange and is never saved.",
+                        "Owner credentials stay on Railway. Open the secure owner portal and create a one-time pairing link. This app never asks for or stores the owner key.",
                         color = Color(0xFFADB6C5), fontSize = 13.sp, lineHeight = 19.sp
                     )
                     Spacer(Modifier.height(12.dp))
                     if (deviceToken.isBlank()) {
-                        OutlinedTextField(
-                            value = ownerKey,
-                            onValueChange = { ownerKey = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                            visualTransformation = PasswordVisualTransformation(),
-                            label = { Text("One-time Gateway Owner Key") },
-                            placeholder = { Text("Paste the Railway key here") }
-                        )
-                        Spacer(Modifier.height(10.dp))
                         Button(
                             onClick = {
-                                pairingInProgress = true
-                                pairingStatus = "Pairing this phone..."
-                                GatewayApi.pair(
-                                    ownerKey.trim(),
-                                    DeviceCredentialStore.deviceId(context),
-                                    DeviceCredentialStore.deviceName()
-                                ) { result, error ->
-                                    pairingInProgress = false
-                                    if (error != null || result == null) {
-                                        pairingStatus = error ?: "Pairing failed."
-                                    } else {
-                                        DeviceCredentialStore.saveToken(context, result.deviceToken)
-                                        deviceToken = result.deviceToken
-                                        ownerKey = ""
-                                        pairingStatus = "Paired: ${result.deviceName}. Credential expires in ${result.expiresInDays} days."
-                                    }
-                                }
+                                val portal = Intent(
+                                    Intent.ACTION_VIEW,
+                                    android.net.Uri.parse(BuildConfig.GATEWAY_HTTPS_BASE_URL + "/owner")
+                                )
+                                context.startActivity(portal)
                             },
-                            enabled = !pairingInProgress && ownerKey.isNotBlank(),
+                            enabled = !pairingInProgress,
                             modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(if (pairingInProgress) "Pairing..." else "Pair this device")
-                        }
+                        ) { Text("Open secure pairing portal") }
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            if (pairingInProgress) "Pairing this phone..." else "After generating the one-time link, tap it to return here and pair automatically.",
+                            color = Color(0xFFB9C7D9), fontSize = 12.sp
+                        )
                     } else {
                         Text("Device credential is encrypted with Android Keystore.",
                             color = Color(0xFF9AD7A5), fontSize = 12.sp)
