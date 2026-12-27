@@ -17,6 +17,7 @@ import urllib.request
 import urllib.error
 from contextlib import contextmanager, suppress
 from pathlib import Path
+from urllib.parse import quote
 
 from starlette.applications import Starlette
 from starlette.responses import HTMLResponse, JSONResponse
@@ -661,6 +662,80 @@ async def session(websocket: WebSocket):
             await stop_brain(process)
 
 
+LIVE_SESSION_LIMIT = asyncio.Semaphore(max(1, int(os.environ.get("FREEFALL_LIVE_MAX_SESSIONS", "2"))))
+
+
+async def live_session(websocket: WebSocket):
+    """Authenticated, server-side Gemini Live WebSocket proxy.
+
+    The Gemini API key never reaches the Android client. Only paired devices
+    can open this route. Audio remains a transient stream and is not written
+    to the gateway registry or local disk.
+    """
+    try:
+        if not authorized(websocket.headers):
+            await websocket.close(code=4401, reason="Unauthorized")
+            return
+    except RuntimeError:
+        await websocket.close(code=1011, reason="Gateway authentication is not configured")
+        return
+
+    api_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or ""
+    if len(api_key) < 20:
+        await websocket.close(code=1013, reason="Gemini Live API key is not configured")
+        return
+
+    await websocket.accept()
+    try:
+        async with LIVE_SESSION_LIMIT:
+            upstream_url = (
+                "wss://generativelanguage.googleapis.com/ws/"
+                "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
+                "?key=" + quote(api_key, safe="")
+            )
+            async with ws_connect(
+                upstream_url,
+                max_size=8 << 20,
+                ping_interval=20,
+                open_timeout=20,
+                close_timeout=5,
+            ) as live:
+                async def phone_to_gemini():
+                    while True:
+                        event = await websocket.receive()
+                        if event["type"] == "websocket.disconnect":
+                            return
+                        if event.get("text") is not None:
+                            await live.send(event["text"])
+                        elif event.get("bytes") is not None:
+                            await live.send(event["bytes"])
+
+                async def gemini_to_phone():
+                    async for message in live:
+                        if isinstance(message, str):
+                            await websocket.send_text(message)
+                        else:
+                            await websocket.send_bytes(message)
+
+                tasks = {
+                    asyncio.create_task(phone_to_gemini()),
+                    asyncio.create_task(gemini_to_phone()),
+                }
+                done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+                for task in pending:
+                    task.cancel()
+                await asyncio.gather(*pending, return_exceptions=True)
+                for task in done:
+                    with suppress(WebSocketDisconnect, Exception):
+                        task.result()
+    except WebSocketDisconnect:
+        pass
+    except Exception as exc:
+        print(f"Gemini Live proxy failed: {type(exc).__name__}: {str(exc)[:180]}", flush=True)
+        with suppress(Exception):
+            await websocket.close(code=1011, reason="Gemini Live session failed")
+
+
 app = Starlette(routes=[
     Route("/healthz", health, methods=["GET"]),
     Route("/owner", owner_portal, methods=["GET"]),
@@ -670,4 +745,5 @@ app = Starlette(routes=[
     Route("/api/devices", list_devices, methods=["GET"]),
     Route("/api/devices/{device_id}/revoke", revoke_device, methods=["POST"]),
     WebSocketRoute("/v1/session", session),
+    WebSocketRoute("/v1/live", live_session),
 ])
