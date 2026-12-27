@@ -63,6 +63,9 @@ class FreefallConnection(
     @Volatile
     private var terminalError: String? = null
 
+    @Volatile
+    private var activeTaskTitle: String? = null
+
     private fun publish(state: ConnectionState) {
         latest = state
         mainHandler.post { onState(state) }
@@ -225,6 +228,8 @@ class FreefallConnection(
                             val state = data.optString("state").lowercase()
                             val notes = data.optJSONArray("notes")
                             val latestNote = if (notes != null && notes.length() > 0) notes.optString(notes.length() - 1) else ""
+                            if (state == "active") activeTaskTitle = title
+                            else if (state == "done" || state == "stopped") activeTaskTitle = null
                             val status = when (state) {
                                 "active" -> "Working: $title"
                                 "done" -> if (latestNote.isNotBlank()) "Completed: $latestNote" else "Task completed: $title"
@@ -255,8 +260,11 @@ class FreefallConnection(
                         }
                         "computer.label.updated" -> {
                             val label = data.optString("label")
+                            val visibleLabel = if (label.equals("Thinking", true) && !activeTaskTitle.isNullOrBlank()) {
+                                "Working: $activeTaskTitle"
+                            } else if (label.isBlank()) "Connected to Freefall brain." else label
                             publish(latest.copy(
-                                status = if (label.isBlank()) "Connected to Freefall brain." else label,
+                                status = visibleLabel,
                                 connected = !sessionId.isNullOrBlank()
                             ))
                         }
