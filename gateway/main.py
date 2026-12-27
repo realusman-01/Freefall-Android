@@ -13,7 +13,7 @@ import hashlib
 import subprocess
 import time
 import uuid
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from starlette.applications import Starlette
@@ -54,31 +54,38 @@ def b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 
 
-def database_connection() -> sqlite3.Connection:
+@contextmanager
+def database_connection():
     data_root = Path(os.environ.get("FREEFALL_GATEWAY_DATA", "/data"))
     data_root.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(str(data_root / "freefall-devices.sqlite3"), timeout=10)
     connection.row_factory = sqlite3.Row
-    connection.execute("""
-        CREATE TABLE IF NOT EXISTS devices (
-            device_id TEXT PRIMARY KEY,
-            device_name TEXT NOT NULL,
-            created_at INTEGER NOT NULL,
-            last_seen INTEGER NOT NULL,
-            revoked_at INTEGER
-        )
-    """)
-    connection.execute("""
-        CREATE TABLE IF NOT EXISTS pairing_codes (
-            code_hash TEXT PRIMARY KEY,
-            created_at INTEGER NOT NULL,
-            expires_at INTEGER NOT NULL,
-            used_at INTEGER
-        )
-    """)
-    connection.commit()
-    return connection
-
+    try:
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS devices (
+                device_id TEXT PRIMARY KEY,
+                device_name TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                last_seen INTEGER NOT NULL,
+                revoked_at INTEGER
+            )
+        """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS pairing_codes (
+                code_hash TEXT PRIMARY KEY,
+                created_at INTEGER NOT NULL,
+                expires_at INTEGER NOT NULL,
+                used_at INTEGER
+            )
+        """)
+        connection.commit()
+        yield connection
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
 
 def register_device(device_id: str, device_name: str) -> None:
     now = int(time.time())
@@ -182,7 +189,7 @@ def valid_device_token(token: str) -> bool:
             and int(time.time()) < payload["exp"]
             and device_is_active(payload["sub"], str(payload.get("name", "Android device")))
         )
-    except (ValueError, TypeError, KeyError, RuntimeError):
+    except (ValueError, TypeError, KeyError, RuntimeError, sqlite3.Error, OSError):
         return False
 
 
