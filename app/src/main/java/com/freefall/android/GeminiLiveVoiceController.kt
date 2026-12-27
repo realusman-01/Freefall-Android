@@ -52,6 +52,7 @@ class GeminiLiveVoiceController(
     @Volatile private var player: AudioTrack? = null
     @Volatile private var echoCanceler: AcousticEchoCanceler? = null
     @Volatile private var noiseSuppressor: NoiseSuppressor? = null
+    @Volatile private var gatewayFailure: String? = null
 
     fun start(endpoint: String, deviceToken: String) {
         if (active.get()) return
@@ -65,6 +66,7 @@ class GeminiLiveVoiceController(
             return
         }
         active.set(true)
+        gatewayFailure = null
         try {
             ContextCompat.startForegroundService(context, Intent(context, LiveVoiceForegroundService::class.java))
         } catch (error: Exception) {
@@ -96,7 +98,7 @@ class GeminiLiveVoiceController(
                     JSONObject().put("function_declarations", JSONArray().put(functionSchema))
                 )
                 val setupConfig = JSONObject()
-                    .put("model", "models/gemini-live-2.5-flash-native-audio")
+                    .put("model", "models/gemini-live-1")
                     .put("inputAudioTranscription", JSONObject())
                     .put("outputAudioTranscription", JSONObject())
                     .put("generationConfig", JSONObject()
@@ -119,6 +121,20 @@ class GeminiLiveVoiceController(
             override fun onMessage(webSocket: WebSocket, text: String) {
                 try {
                     val event = JSONObject(text)
+                    val gatewayError = event.optJSONObject("gatewayError")
+                    if (gatewayError != null) {
+                        val message = gatewayError.optString("message", "The Live gateway rejected the upstream connection.")
+                        gatewayFailure = message
+                        onStatus(message)
+                        return
+                    }
+                    val apiError = event.optJSONObject("error")
+                    if (apiError != null) {
+                        val message = apiError.optString("message", "Gemini Live rejected the session configuration.")
+                        gatewayFailure = "Gemini Live error: $message"
+                        onStatus(gatewayFailure!!)
+                        return
+                    }
                     if (event.has("setupComplete")) {
                         onStatus("Live Voice is active. Speak naturally.")
                         startAudioCapture()
@@ -175,8 +191,9 @@ class GeminiLiveVoiceController(
                 stopAudio()
                 stopForegroundMicService()
                 socket = null
-                onStatus(when (response?.code) {
-                    401, 403 -> "Gateway rejected this device credential."
+                onStatus(gatewayFailure ?: when (response?.code) {
+                    401, 403 -> "Gateway rejected this device credential. Pair this phone again."
+                    429 -> "Live Voice is rate-limited. Wait a moment and try again."
                     503 -> "Gemini Live is not configured on Railway. Check the server-side Gemini key."
                     else -> "Live Voice connection failed: ${t.message ?: "network error"}"
                 })
@@ -221,9 +238,9 @@ class GeminiLiveVoiceController(
                         val chunk = ByteArray(count)
                         System.arraycopy(buffer, 0, chunk, 0, count)
                         val message = JSONObject().put("realtimeInput", JSONObject().put(
-                            "mediaChunks", JSONArray().put(JSONObject()
+                            "audio", JSONObject()
                                 .put("mimeType", "audio/pcm;rate=16000")
-                                .put("data", Base64.encodeToString(chunk, Base64.NO_WRAP)))
+                                .put("data", Base64.encodeToString(chunk, Base64.NO_WRAP))
                         ))
                         if (socket?.send(message.toString()) != true) break
                     }
