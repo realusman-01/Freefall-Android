@@ -19,6 +19,21 @@ class FakeResponse:
         return self.payload
 
 
+class BrainHomeConfigTests(unittest.TestCase):
+    def test_gateway_brain_allows_drive_only_after_client_consent(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from freefall.config import load_config
+
+        with TemporaryDirectory() as directory:
+            home = Path(directory)
+            with patch("gateway.main.Path.home", return_value=home):
+                from gateway.main import prepare_brain_home
+                prepare_brain_home(home)
+                config = load_config()
+            self.assertTrue(config.drive_allowed)
+
+
 class D1AdapterTests(unittest.TestCase):
     def test_cursor_returns_rows_and_change_count(self):
         cursor = D1Cursor({
