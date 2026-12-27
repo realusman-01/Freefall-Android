@@ -57,8 +57,8 @@ class FreefallAccessibilityService : AccessibilityService() {
     }
 
     internal fun performApproved(action: PendingDeviceAction, callback: (Boolean, String) -> Unit) {
-        if (action.mode == "dry-run") {
-            callback(false, "Action blocked: the current Freefall session is dry-run only.")
+        if (action.mode != "drive") {
+            callback(false, "Action blocked: Android control requires an explicitly enabled Drive session.")
             return
         }
         when (action.kind) {
@@ -89,8 +89,11 @@ class FreefallAccessibilityService : AccessibilityService() {
                     callback(false, "Typing blocked: no focused editable field was found.")
                     return
                 }
-                if (field.isPassword || (field.inputType and InputType.TYPE_TEXT_VARIATION_PASSWORD) != 0 ||
-                    (field.inputType and InputType.TYPE_NUMBER_VARIATION_PASSWORD) != 0) {
+                val variation = field.inputType and InputType.TYPE_MASK_VARIATION
+                if (field.isPassword ||
+                    variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+                    variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
+                    variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD) {
                     callback(false, "Typing blocked in password fields.")
                     return
                 }
