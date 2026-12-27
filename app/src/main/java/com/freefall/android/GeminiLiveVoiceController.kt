@@ -175,7 +175,7 @@ class GeminiLiveVoiceController(
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
                 stopAudio()
-                onStatus("Gemini Live is closing: $reason")
+                if (gatewayFailure == null) onStatus("Gemini Live is closing: $reason")
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
@@ -183,7 +183,7 @@ class GeminiLiveVoiceController(
                 stopAudio()
                 stopForegroundMicService()
                 socket = null
-                onStatus("Live Voice disconnected.")
+                if (gatewayFailure == null) onStatus("Live Voice disconnected.")
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
