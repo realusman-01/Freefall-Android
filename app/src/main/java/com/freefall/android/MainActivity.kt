@@ -4,6 +4,8 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -29,6 +31,8 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private data class ChatLine(val text: String, val fromUser: Boolean)
+
 @Composable
 private fun FreefallHome() {
     var endpoint by remember { mutableStateOf("") }
@@ -38,9 +42,14 @@ private fun FreefallHome() {
     var selectedProvider by remember { mutableStateOf("") }
     var providerMenuOpen by remember { mutableStateOf(false) }
     var providerStatus by remember { mutableStateOf("Load the models enabled by your gateway.") }
+    var draft by remember { mutableStateOf("") }
+    val chatLines = remember { mutableStateListOf<ChatLine>() }
 
     val connection = remember {
-        FreefallConnection { newState -> connectionState = newState }
+        FreefallConnection(
+            onState = { newState -> connectionState = newState },
+            onAssistantText = { reply -> chatLines.add(ChatLine(reply, false)) }
+        )
     }
 
     DisposableEffect(Unit) {
@@ -172,6 +181,73 @@ private fun FreefallHome() {
                         Text("Decision model: ${connectionState.decider}",
                             color = Color(0xFFADB6C5), fontSize = 12.sp)
                     }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            Card(
+                Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF151922))
+            ) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("Task conversation", color = Color.White, fontSize = 18.sp,
+                        fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(5.dp))
+                    Text(
+                        "Send a task to the Freefall agent. Replies appear here when the brain emits a say event. This is not a general-purpose chat mode.",
+                        color = Color(0xFFADB6C5), fontSize = 12.sp, lineHeight = 18.sp
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    if (chatLines.isEmpty()) {
+                        Text("No messages yet.", color = Color(0xFF8994A5), fontSize = 13.sp)
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(chatLines) { line ->
+                                Surface(
+                                    color = if (line.fromUser) Color(0xFF20334D) else Color(0xFF202631),
+                                    shape = RoundedCornerShape(14.dp)
+                                ) {
+                                    Text(
+                                        line.text,
+                                        Modifier.fillMaxWidth().padding(12.dp),
+                                        color = Color.White, fontSize = 14.sp, lineHeight = 20.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = draft,
+                        onValueChange = { draft = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 2,
+                        maxLines = 4,
+                        enabled = connectionState.connected,
+                        label = { Text("Describe a task") },
+                        placeholder = { Text("What should Freefall do?") }
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        onClick = {
+                            val message = draft.trim()
+                            if (message.isNotEmpty()) {
+                                if (connection.sendText(message)) {
+                                    chatLines.add(ChatLine(message, true))
+                                    draft = ""
+                                } else {
+                                    connectionState = connectionState.copy(
+                                        status = "Message could not be sent. Check the session connection."
+                                    )
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = connectionState.connected && draft.isNotBlank()
+                    ) { Text("Send task") }
                 }
             }
             Spacer(Modifier.height(16.dp))
