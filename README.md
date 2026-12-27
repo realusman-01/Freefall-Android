@@ -4,7 +4,7 @@ An Android client project for the upstream [Freefall](https://github.com/walidbo
 
 ## Current status
 
-The Android app now has a secure-gateway WebSocket handshake client. It sends the upstream protocol v1 `session.create` event in `dry-run` mode and reads `session.created` metadata (brain version and active provider/model). The gateway access token is entered at runtime, kept in memory only, and sent as an HTTP Bearer authorization header.
+The Android app now loads the gateway's server-enabled provider/model allowlist from `GET /api/providers`, lets the user select one, and sends the selected spec as a query parameter on the authenticated WebSocket connection. It then sends the upstream protocol v1 `session.create` event in `dry-run` mode and reads `session.created` metadata. The gateway access token is entered at runtime, kept in memory only, and sent as an HTTP Bearer authorization header.
 
 This is **not yet a complete automation client**. A compatible authenticated WebSocket gateway is required. The upstream Freefall server itself does not authenticate remote WebSocket clients, so do not expose its `--allow-remote` listener directly to the internet. The gateway must validate the Bearer token and proxy the WebSocket to a private/loopback-only Freefall brain.
 
