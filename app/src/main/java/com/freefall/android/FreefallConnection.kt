@@ -211,6 +211,24 @@ class FreefallConnection(
         return activeSocket.send(envelope.toString())
     }
 
+    fun sendCommandResult(cmdId: String, ok: Boolean, error: String? = null): Boolean {
+        if (!latest.connected) return false
+        val activeSocket = socket ?: return false
+        val result = JSONObject()
+            .put("cmd_id", cmdId)
+            .put("ok", ok)
+            .put("at", System.currentTimeMillis() / 1000.0)
+        if (!ok && !error.isNullOrBlank()) result.put("error", error)
+        val data = JSONObject().put("results", JSONArray().put(result))
+        val envelope = JSONObject()
+            .put("type", "computer.command.results")
+            .put("id", UUID.randomUUID().toString())
+            .put("ts", System.currentTimeMillis() / 1000.0)
+            .put("session", sessionId)
+            .put("data", data)
+        return activeSocket.send(envelope.toString())
+    }
+
     fun disconnect(updateUi: Boolean = true) {
         socket?.close(1000, "user disconnected")
         socket = null
