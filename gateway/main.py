@@ -3,10 +3,12 @@ from __future__ import annotations
 import asyncio
 import hmac
 import os
+import secrets
 import shutil
 import socket
 import subprocess
 from contextlib import suppress
+from pathlib import Path
 
 from starlette.applications import Starlette
 from starlette.responses import JSONResponse
@@ -23,10 +25,10 @@ def gateway_token() -> str:
 
 
 def allowed_providers() -> list[str]:
-    raw = os.environ.get("FREEFALL_ALLOWED_PROVIDERS", "fake:demo")
+    raw = os.environ.get("FREEFALL_ALLOWED_PROVIDERS", "")
     items = [item.strip() for item in raw.split(",") if item.strip()]
-    if not items or any(len(item) > 240 or "\n" in item or "\r" in item for item in items):
-        raise RuntimeError("FREEFALL_ALLOWED_PROVIDERS is invalid")
+    if any(len(item) > 240 or any(ord(char) < 32 for char in item) for item in items):
+        raise RuntimeError("FREEFALL_ALLOWED_PROVIDERS contains an invalid entry")
     return list(dict.fromkeys(items))
 
 
@@ -45,8 +47,8 @@ async def providers(request):
         if not authorized(request.headers):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         return JSONResponse({"providers": allowed_providers()})
-    except RuntimeError as exc:
-        return JSONResponse({"error": str(exc)}, status_code=503)
+    except RuntimeError:
+        return JSONResponse({"error": "gateway authentication is not configured"}, status_code=503)
 
 
 def reserve_local_port() -> int:
@@ -56,19 +58,37 @@ def reserve_local_port() -> int:
 
 
 async def wait_for_brain(process: subprocess.Popen, port: int) -> None:
-    for _ in range(80):
+    for _ in range(120):
         if process.poll() is not None:
             raise RuntimeError("Freefall brain exited during startup")
         try:
-            reader, writer = await asyncio.wait_for(
+            _reader, writer = await asyncio.wait_for(
                 asyncio.open_connection("127.0.0.1", port), timeout=0.25
             )
             writer.close()
             await writer.wait_closed()
             return
         except (OSError, TimeoutError):
-            await asyncio.sleep(0.125)
+            await asyncio.sleep(0.25)
     raise RuntimeError("Freefall brain did not start listening in time")
+
+
+def brain_environment(provider: str, home: Path) -> dict[str, str]:
+    # Only pass the provider's documented key families and optional base URLs.
+    # Gateway credentials and unrelated hosting secrets are not inherited.
+    env = {
+        "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
+        "HOME": str(home),
+        "PYTHONUNBUFFERED": "1",
+        "FREEFALL_PROVIDER": provider,
+        "FREEFALL_DECIDER": os.environ.get("FREEFALL_DECIDER", "local"),
+    }
+    for name, value in os.environ.items():
+        if name.endswith("_API_KEY") or name.endswith("_BASE_URL"):
+            if name.startswith(("OPENAI_", "ANTHROPIC_", "GEMINI_", "GOOGLE_",
+                                "OPENROUTER_", "DEEPSEEK_", "MISTRAL_", "AI_GATEWAY_")):
+                env[name] = value
+    return env
 
 
 async def launch_brain(provider: str) -> tuple[subprocess.Popen, int]:
@@ -76,20 +96,23 @@ async def launch_brain(provider: str) -> tuple[subprocess.Popen, int]:
     if not executable:
         raise RuntimeError("Freefall executable is not installed")
     port = reserve_local_port()
-    decider = os.environ.get("FREEFALL_DECIDER", "local")
+    data_root = Path(os.environ.get("FREEFALL_GATEWAY_DATA", "/data"))
+    home = data_root / "brains" / secrets.token_hex(12)
+    home.mkdir(parents=True, exist_ok=True)
     command = [
         executable, "serve",
         "--host", "127.0.0.1",
         "--port", str(port),
         "--provider", provider,
-        "--decider", decider,
+        "--decider", os.environ.get("FREEFALL_DECIDER", "local"),
+        "--only-named-hosted",
     ]
     process = subprocess.Popen(
         command,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
-        env=os.environ.copy(),
+        env=brain_environment(provider, home),
         close_fds=True,
     )
     try:
@@ -101,6 +124,7 @@ async def launch_brain(provider: str) -> tuple[subprocess.Popen, int]:
             await asyncio.to_thread(process.wait, 3)
         if process.poll() is None:
             process.kill()
+            await asyncio.to_thread(process.wait)
         raise
 
 
@@ -115,6 +139,10 @@ async def stop_brain(process: subprocess.Popen) -> None:
         await asyncio.to_thread(process.wait)
 
 
+MAX_SESSIONS = max(1, int(os.environ.get("FREEFALL_MAX_SESSIONS", "3")))
+SESSION_LIMIT = asyncio.Semaphore(MAX_SESSIONS)
+
+
 async def session(websocket: WebSocket):
     try:
         if not authorized(websocket.headers):
@@ -125,49 +153,50 @@ async def session(websocket: WebSocket):
         await websocket.close(code=1011, reason="Gateway configuration error")
         return
 
-    selected = websocket.query_params.get("provider", choices[0])
+    selected = websocket.query_params.get("provider", "")
     if selected not in choices:
         await websocket.close(code=4403, reason="Provider is not enabled on this gateway")
         return
 
+    await websocket.accept()
     process = None
     try:
-        process, port = await launch_brain(selected)
-        async with ws_connect(
-            f"ws://127.0.0.1:{port}/v1/session",
-            max_size=8 << 20,
-            ping_interval=None,
-        ) as brain:
-            await websocket.accept()
+        async with SESSION_LIMIT:
+            process, port = await launch_brain(selected)
+            async with ws_connect(
+                f"ws://127.0.0.1:{port}/v1/session",
+                max_size=8 << 20,
+                ping_interval=20,
+                open_timeout=12,
+            ) as brain:
+                async def phone_to_brain():
+                    while True:
+                        event = await websocket.receive()
+                        if event["type"] == "websocket.disconnect":
+                            return
+                        if event.get("text") is not None:
+                            await brain.send(event["text"])
+                        elif event.get("bytes") is not None:
+                            await brain.send(event["bytes"])
 
-            async def phone_to_brain():
-                while True:
-                    event = await websocket.receive()
-                    if event["type"] == "websocket.disconnect":
-                        return
-                    if event.get("text") is not None:
-                        await brain.send(event["text"])
-                    elif event.get("bytes") is not None:
-                        await brain.send(event["bytes"])
+                async def brain_to_phone():
+                    async for message in brain:
+                        if isinstance(message, str):
+                            await websocket.send_text(message)
+                        else:
+                            await websocket.send_bytes(message)
 
-            async def brain_to_phone():
-                async for message in brain:
-                    if isinstance(message, str):
-                        await websocket.send_text(message)
-                    else:
-                        await websocket.send_bytes(message)
-
-            tasks = {
-                asyncio.create_task(phone_to_brain()),
-                asyncio.create_task(brain_to_phone()),
-            }
-            done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-            for task in pending:
-                task.cancel()
-            await asyncio.gather(*pending, return_exceptions=True)
-            for task in done:
-                with suppress(WebSocketDisconnect, Exception):
-                    task.result()
+                tasks = {
+                    asyncio.create_task(phone_to_brain()),
+                    asyncio.create_task(brain_to_phone()),
+                }
+                done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+                for task in pending:
+                    task.cancel()
+                await asyncio.gather(*pending, return_exceptions=True)
+                for task in done:
+                    with suppress(WebSocketDisconnect, Exception):
+                        task.result()
     except WebSocketDisconnect:
         pass
     except Exception:
