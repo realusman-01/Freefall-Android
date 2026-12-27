@@ -33,6 +33,7 @@ data class PendingDeviceAction(
         "type" -> "Type into the currently focused text field: $text (mode: $mode)"
         "open_app" -> "Open installed app: $packageName (mode: $mode)"
         "open_app_name" -> "Open installed app named: $appLabel (mode: $mode)"
+        "click_text" -> "Tap the unique visible control or row labelled: $text (mode: $mode)"
         else -> "Not supported by the Android client: $rawLine"
     }
 }
@@ -98,6 +99,12 @@ object AccessibilityBridge {
         openInstalledApp(context, selected.second, callback)
     }
 
+    fun clickVisibleText(text: String, callback: (Boolean, String) -> Unit) {
+        val service = activeService
+        if (service == null) callback(false, "Enable Freefall Accessibility in Android Settings first.")
+        else service.clickVisibleText(text, callback)
+    }
+
     fun approve(action: PendingDeviceAction, callback: (Boolean, String) -> Unit) {
         val service = activeService
         if (service == null) {
@@ -153,7 +160,7 @@ class FreefallAccessibilityService : AccessibilityService() {
         val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val approve = Button(this).apply {
             text = "Approve"
-            isEnabled = action.mode == "drive" && action.kind in setOf("tap", "type", "open_app", "open_app_name")
+            isEnabled = action.mode == "drive" && action.kind in setOf("tap", "type", "open_app", "open_app_name", "click_text")
             setOnClickListener {
                 removeCurrentApprovalOverlay()
                 request.onApprove()
@@ -240,6 +247,41 @@ class FreefallAccessibilityService : AccessibilityService() {
         }
         visit(root, 0)
         return rows
+    }
+
+    internal fun clickVisibleText(text: String, callback: (Boolean, String) -> Unit) {
+        val target = text.trim().take(100)
+        if (target.isBlank() || target.any { it.isISOControl() }) {
+            callback(false, "Label tap rejected: invalid visible label.")
+            return
+        }
+        val root = rootInActiveWindow
+        if (root == null) {
+            callback(false, "Label tap failed: no active app window is available.")
+            return
+        }
+        val nodes = root.findAccessibilityNodeInfosByText(target) ?: emptyList()
+        val candidates = nodes.mapNotNull { node ->
+            val exact = node.text?.toString()?.trim()?.equals(target, ignoreCase = true) == true ||
+                node.contentDescription?.toString()?.trim()?.equals(target, ignoreCase = true) == true
+            if (!exact) return@mapNotNull null
+            var clickable: AccessibilityNodeInfo? = node
+            while (clickable != null && !clickable.isClickable) clickable = clickable.parent
+            clickable
+        }.distinctBy { node ->
+            val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
+            "${node.viewIdResourceName}|$bounds|${node.text}|${node.contentDescription}"
+        }
+        if (candidates.isEmpty()) {
+            callback(false, "No exact visible label '$target' was found in the current app.")
+            return
+        }
+        if (candidates.size != 1) {
+            callback(false, "More than one visible item matches '$target'. Use a more specific label.")
+            return
+        }
+        val clicked = candidates.single().performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        callback(clicked, if (clicked) "Approved tap on '$target' completed." else "Android did not accept the tap on '$target'.")
     }
 
     internal fun performApproved(action: PendingDeviceAction, callback: (Boolean, String) -> Unit) {
