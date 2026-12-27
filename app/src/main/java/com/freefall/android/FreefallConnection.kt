@@ -160,9 +160,9 @@ class FreefallConnection(
                                     RegexOption.IGNORE_CASE
                                 ).matchEntire(line)
                                 val typed = Regex(
-                                    """^type\\s+"((?:\\\\.|[^"\\\\])*)"$""",
+                                    """^type\s+"((?:\\.|[^"\\])*)"$""",
                                     setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
-                                ).matchEntire(line)
+                                ).matchEntire(line)                               ).matchEntire(line)
                                 val pending = when {
                                     click != null && (click.groupValues[3].isBlank() || click.groupValues[3].equals("left", true)) ->
                                         PendingDeviceAction(
