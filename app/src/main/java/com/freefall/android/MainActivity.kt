@@ -88,6 +88,8 @@ private fun FreefallHome(
     var draft by remember { mutableStateOf("") }
     var voiceListening by remember { mutableStateOf(false) }
     var voiceStatus by remember { mutableStateOf("Voice input is ready when Android speech recognition is available.") }
+    var liveVoiceStatus by remember { mutableStateOf("Live Voice is off. Start a session when you are ready.") }
+    var liveTranscript by remember { mutableStateOf("") }
     var partialTranscript by remember { mutableStateOf("") }
     var voiceLanguage by remember { mutableStateOf("ur-PK") }
     var speechRecognizerAvailable by remember { mutableStateOf(SpeechRecognizer.isRecognitionAvailable(context)) }
@@ -296,6 +298,18 @@ private fun FreefallHome(
     }
 
     connectionRef[0] = connection
+
+    val liveVoiceController = remember(deviceToken) {
+        GeminiLiveVoiceController(
+            context = context,
+            onStatus = { status -> liveVoiceStatus = status },
+            onTranscript = { transcript -> liveTranscript = transcript },
+            onDeviceTask = { task -> connectionRef[0]?.sendText(task) == true }
+        )
+    }
+    DisposableEffect(liveVoiceController) {
+        onDispose { liveVoiceController.release() }
+    }
 
     LaunchedEffect(pairingCode) {
         if (pairingCode.isNotBlank() && deviceToken.isBlank() && !pairingInProgress) {
@@ -750,6 +764,12 @@ private fun FreefallHome(
                     )
                     Spacer(Modifier.height(8.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val liveVoicePermissionLauncher = rememberLauncherForActivityResult(
+                            ActivityResultContracts.RequestPermission()
+                        ) { granted ->
+                            if (granted) liveVoiceController.start(BuildConfig.GATEWAY_LIVE_WSS_URL, deviceToken)
+                            else liveVoiceStatus = "Microphone permission is required for Live Voice."
+                        }
                         val microphonePermissionLauncher = rememberLauncherForActivityResult(
                             ActivityResultContracts.RequestPermission()
                         ) { granted ->
@@ -805,6 +825,25 @@ private fun FreefallHome(
                             enabled = connectionState.connected && draft.isNotBlank()
                         ) { Text("Send task") }
                     }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = {
+                            if (liveVoiceController.isActive()) {
+                                liveVoiceController.stop()
+                            } else if (deviceToken.isBlank()) {
+                                liveVoiceStatus = "Pair this phone before starting Live Voice."
+                            } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                                liveVoiceController.start(BuildConfig.GATEWAY_LIVE_WSS_URL, deviceToken)
+                            } else {
+                                liveVoicePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (liveVoiceController.isActive()) "Stop Live Voice" else "Start Jarvis Live Voice")
+                    }
+                    Text(liveVoiceStatus, color = Color(0xFFB9D4FF), fontSize = 12.sp, lineHeight = 17.sp)
+                    if (liveTranscript.isNotBlank()) Text(liveTranscript, color = Color(0xFFADB6C5), fontSize = 11.sp, lineHeight = 16.sp)
                     Text(voiceStatus, color = Color(0xFFADB6C5), fontSize = 11.sp, lineHeight = 16.sp)
                     if (partialTranscript.isNotBlank()) Text(partialTranscript, color = Color(0xFFB9D4FF), fontSize = 12.sp)
                 }
