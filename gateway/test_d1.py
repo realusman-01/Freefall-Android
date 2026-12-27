@@ -1,4 +1,5 @@
 import json
+import os
 import unittest
 from unittest.mock import patch
 
@@ -37,6 +38,28 @@ class BrainHomeConfigTests(unittest.TestCase):
             with patch.object(freefall_config, "CONFIG_PATHS", config_paths):
                 config = load_config()
             self.assertTrue(config.drive_allowed)
+
+
+
+class BrainDecisionConfigTests(unittest.TestCase):
+    def test_selected_provider_is_default_structured_decider(self):
+        from pathlib import Path
+        from gateway.main import brain_environment
+
+        with patch.dict(os.environ, {}, clear=True):
+            env = brain_environment("gemini:gemini-3.8-flash", Path("/tmp/freefall-test"))
+        self.assertEqual(
+            env["FREEFALL_DECIDER"],
+            "structured:gemini:gemini-3.8-flash",
+        )
+
+    def test_explicit_decider_override_is_preserved(self):
+        from pathlib import Path
+        from gateway.main import brain_environment
+
+        with patch.dict(os.environ, {"FREEFALL_DECIDER": "local"}, clear=True):
+            env = brain_environment("gemini:gemini-3.8-flash", Path("/tmp/freefall-test"))
+        self.assertEqual(env["FREEFALL_DECIDER"], "local")
 
 
 class D1AdapterTests(unittest.TestCase):
