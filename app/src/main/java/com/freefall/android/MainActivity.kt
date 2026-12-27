@@ -306,6 +306,46 @@ private fun FreefallHome(
 
     connectionRef[0] = connection
 
+    fun submitTask(task: String): Boolean {
+        val clean = task.trim()
+        if (clean.isEmpty()) return false
+        if (deviceToken.isBlank()) {
+            connectionState = connectionState.copy(status = "Pair this phone before sending a task.")
+            return false
+        }
+        if (selectedProvider.isBlank()) {
+            connectionState = connectionState.copy(status = "No AI provider is selected. Reload providers and try again.")
+            return false
+        }
+        if (queuedTask.isNotBlank() && queuedTask != clean) {
+            connectionState = connectionState.copy(status = "A previous task is still waiting for connection. Retry or finish that task first.")
+            return false
+        }
+        val activeConnection = connectionRef[0] ?: return false
+        if (connectionState.connected && activeConnection.sendText(clean)) {
+            chatLines.add(ChatLine(clean, true))
+            if (draft.trim() == clean) draft = ""
+            queuedTask = ""
+            connectionState = connectionState.copy(status = "Task sent to Freefall.")
+            return true
+        }
+        queuedTask = clean
+        connectionState = connectionState.copy(
+            status = "Connecting to Freefall brain. Your task will send when the session is ready."
+        )
+        val metrics = context.resources.displayMetrics
+        activeConnection.connect(
+            BuildConfig.GATEWAY_WSS_URL,
+            deviceToken,
+            selectedProvider,
+            driveMode,
+            metrics.widthPixels,
+            metrics.heightPixels,
+            metrics.density
+        )
+        return true
+    }
+
     LaunchedEffect(connectionState.connected) {
         val task = queuedTask.trim()
         if (connectionState.connected && task.isNotEmpty()) {
@@ -327,7 +367,7 @@ private fun FreefallHome(
             context = context,
             onStatus = { status -> liveVoiceStatus = status },
             onTranscript = { transcript -> liveTranscript = transcript },
-            onDeviceTask = { task -> connectionRef[0]?.sendText(task) == true }
+            onDeviceTask = { task -> submitTask(task) }
         )
     }
     liveVoiceRef[0] = liveVoiceController
@@ -834,43 +874,7 @@ private fun FreefallHome(
                         ) { Text(if (voiceListening) "Stop listening" else "Voice input") }
                         Button(
                             onClick = {
-                                val message = draft.trim()
-                                if (message.isNotEmpty()) {
-                                    if (deviceToken.isBlank()) {
-                                        connectionState = connectionState.copy(
-                                            status = "Pair this phone first before sending a task."
-                                        )
-                                    } else if (selectedProvider.isBlank()) {
-                                        connectionState = connectionState.copy(
-                                            status = "Load and select an AI provider before sending a task."
-                                        )
-                                    } else if (connectionState.connected) {
-                                        if (connection.sendText(message)) {
-                                            chatLines.add(ChatLine(message, true))
-                                            draft = ""
-                                            queuedTask = ""
-                                        } else {
-                                            connectionState = connectionState.copy(
-                                                status = "Task could not be sent. Reconnect and try again."
-                                            )
-                                        }
-                                    } else {
-                                        queuedTask = message
-                                        connectionState = connectionState.copy(
-                                            status = "Connecting securely. Your task will send automatically when connected."
-                                        )
-                                        val metrics = context.resources.displayMetrics
-                                        connection.connect(
-                                            BuildConfig.GATEWAY_WSS_URL,
-                                            deviceToken,
-                                            selectedProvider,
-                                            driveMode,
-                                            metrics.widthPixels,
-                                            metrics.heightPixels,
-                                            metrics.density
-                                        )
-                                    }
-                                }
+                                submitTask(draft)
                             },
                             modifier = Modifier.weight(1f),
                             enabled = draft.isNotBlank() && (
