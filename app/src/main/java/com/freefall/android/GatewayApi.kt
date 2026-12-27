@@ -24,24 +24,24 @@ object GatewayApi {
         .build()
     private val jsonType = "application/json; charset=utf-8".toMediaType()
 
-    fun pair(
-        ownerKey: String,
+    fun pairWithCode(
+        pairingCode: String,
         deviceId: String,
         deviceName: String,
         callback: (DevicePairingResult?, String?) -> Unit
     ) {
-        if (ownerKey.length < 32 || ownerKey.any { it.isWhitespace() }) {
-            deliverPair(callback, null, "Enter the valid Railway Gateway Owner Key.")
+        if (pairingCode.length < 16 || pairingCode.length > 128 || pairingCode.any { it.isWhitespace() }) {
+            deliverPair(callback, null, "The one-time pairing link is invalid.")
             return
         }
         val body = JSONObject()
+            .put("pairing_code", pairingCode)
             .put("device_id", deviceId)
             .put("device_name", deviceName)
             .toString()
             .toRequestBody(jsonType)
         val request = Request.Builder()
             .url(BuildConfig.GATEWAY_HTTPS_BASE_URL + "/api/pair")
-            .header("Authorization", "Bearer $ownerKey")
             .post(body)
             .build()
 
@@ -54,7 +54,7 @@ object GatewayApi {
                 response.use {
                     if (!it.isSuccessful) {
                         val message = when (it.code) {
-                            401, 403 -> "Owner key was rejected. Check the Railway variable."
+                            401, 403 -> "This pairing link has expired or was already used. Generate a new one."
                             else -> "Pairing failed (HTTP ${it.code})."
                         }
                         deliverPair(callback, null, message)
