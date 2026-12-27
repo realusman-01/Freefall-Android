@@ -4,7 +4,9 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -32,6 +34,11 @@ private fun FreefallHome() {
     var endpoint by remember { mutableStateOf("") }
     var accessToken by remember { mutableStateOf("") }
     var connectionState by remember { mutableStateOf(ConnectionState()) }
+    var providers by remember { mutableStateOf<List<String>>(emptyList()) }
+    var selectedProvider by remember { mutableStateOf("") }
+    var providerMenuOpen by remember { mutableStateOf(false) }
+    var providerStatus by remember { mutableStateOf("Load the models enabled by your gateway.") }
+
     val connection = remember {
         FreefallConnection { newState -> connectionState = newState }
     }
@@ -42,8 +49,8 @@ private fun FreefallHome() {
 
     Surface(Modifier.fillMaxSize(), color = Color(0xFF0B0D12)) {
         Column(
-            Modifier.fillMaxSize().padding(22.dp),
-            verticalArrangement = Arrangement.Center
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(22.dp),
+            verticalArrangement = Arrangement.Top
         ) {
             Text("FREEFALL", color = Color(0xFF8AB4F8), fontSize = 13.sp,
                 fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
@@ -52,7 +59,7 @@ private fun FreefallHome() {
                 fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(8.dp))
             Text(
-                "Connect through an authenticated gateway. The gateway protects the Freefall brain and keeps model-provider credentials on the backend.",
+                "Connect through an authenticated gateway. Model-provider credentials stay on the backend.",
                 color = Color(0xFFADB6C5), fontSize = 14.sp, lineHeight = 21.sp
             )
             Spacer(Modifier.height(22.dp))
@@ -65,7 +72,7 @@ private fun FreefallHome() {
                     Text("Secure gateway", color = Color.White, fontSize = 18.sp,
                         fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(6.dp))
-                    Text("Gateway URL must use WSS and end in /v1/session.",
+                    Text("Use your gateway HTTPS/WSS address.",
                         color = Color(0xFFADB6C5), fontSize = 13.sp)
                     Spacer(Modifier.height(14.dp))
                     OutlinedTextField(
@@ -85,13 +92,66 @@ private fun FreefallHome() {
                         visualTransformation = PasswordVisualTransformation(),
                         label = { Text("Gateway access token") }
                     )
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedButton(
+                        onClick = {
+                            providerStatus = "Loading provider choices..."
+                            GatewayApi.loadProviders(endpoint, accessToken) { result, error ->
+                                if (error != null) {
+                                    providerStatus = error
+                                } else {
+                                    providers = result
+                                    if (selectedProvider !in result) {
+                                        selectedProvider = result.firstOrNull().orEmpty()
+                                    }
+                                    providerStatus = if (result.isEmpty()) {
+                                        "No providers are enabled on this gateway."
+                                    } else {
+                                        "${result.size} server-enabled model choice(s) loaded."
+                                    }
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Load provider choices") }
+                    Spacer(Modifier.height(6.dp))
+                    Text(providerStatus, color = Color(0xFF8994A5), fontSize = 12.sp)
+                    if (providers.isNotEmpty()) {
+                        Spacer(Modifier.height(10.dp))
+                        Box {
+                            OutlinedButton(
+                                onClick = { providerMenuOpen = true },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(if (selectedProvider.isBlank()) "Choose model" else selectedProvider)
+                            }
+                            DropdownMenu(
+                                expanded = providerMenuOpen,
+                                onDismissRequest = { providerMenuOpen = false }
+                            ) {
+                                providers.forEach { spec ->
+                                    DropdownMenuItem(
+                                        text = { Text(spec) },
+                                        onClick = {
+                                            selectedProvider = spec
+                                            providerMenuOpen = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
                     Spacer(Modifier.height(14.dp))
                     Button(
                         onClick = {
                             if (connectionState.connected) {
                                 connection.disconnect()
+                            } else if (selectedProvider.isBlank()) {
+                                connectionState = connectionState.copy(
+                                    status = "Load and select a provider before connecting."
+                                )
                             } else {
-                                connection.connect(endpoint, accessToken)
+                                connection.connect(endpoint, accessToken, selectedProvider)
                             }
                         },
                         modifier = Modifier.fillMaxWidth()
@@ -122,9 +182,10 @@ private fun FreefallHome() {
             }
             Spacer(Modifier.height(12.dp))
             Text(
-                "The access token is kept only in memory and is not saved. This build verifies the authenticated session handshake only. Screen capture, model switching and computer control are not enabled yet.",
+                "The access token stays in memory only. This version tests the authenticated session handshake. It does not capture the screen or send computer-control commands.",
                 color = Color(0xFF8994A5), fontSize = 12.sp, lineHeight = 18.sp
             )
+            Spacer(Modifier.height(18.dp))
         }
     }
 }
