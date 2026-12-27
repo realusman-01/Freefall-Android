@@ -119,12 +119,13 @@ class FreefallAccessibilityService : AccessibilityService() {
 
     fun showApprovalOverlay(action: PendingDeviceAction, onApprove: () -> Unit, onReject: () -> Unit): Boolean {
         approvalQueue.addLast(ApprovalRequest(action, onApprove, onReject))
-        if (approvalOverlay == null) showNextApprovalOverlay()
-        return true
+        if (approvalOverlay != null) return true
+        return showNextApprovalOverlay()
     }
 
-    private fun showNextApprovalOverlay() {
-        if (approvalOverlay != null || approvalQueue.isEmpty()) return
+    private fun showNextApprovalOverlay(): Boolean {
+        if (approvalOverlay != null) return true
+        if (approvalQueue.isEmpty()) return false
         val request = approvalQueue.removeFirst()
         val action = request.action
         val manager = getSystemService(WINDOW_SERVICE) as WindowManager
@@ -183,8 +184,10 @@ class FreefallAccessibilityService : AccessibilityService() {
         try {
             manager.addView(panel, params)
             approvalOverlay = panel
+            return true
         } catch (_: Exception) {
             approvalQueue.addFirst(request)
+            return false
         }
     }
 
