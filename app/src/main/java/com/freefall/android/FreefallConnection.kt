@@ -331,12 +331,20 @@ class FreefallConnection(
         val clean = text.trim()
         if (clean.isEmpty() || !latest.connected) return false
         val activeSocket = socket ?: return false
+        val androidTask = """
+[ANDROID DEVICE OPERATING RULES]
+You are assisting on the user's Android phone. If the user asks to open an installed app, issue a computer.commands action whose line is: open_app_name "Exact visible app name" and mode is drive. Wait for the user to approve that app launch. Then use fresh screen frames to plan taps and focused-field typing through ordinary computer.commands actions. The phone will ask the user to approve each action.
+For WhatsApp or Telegram messages, identify the recipient and prepare the exact message first. Tell the user what will be sent and wait for a clear confirmation before tapping the final Send button. Never claim an action succeeded until the phone reports success. Do not request, read aloud, or enter passwords, PINs, or one-time codes.
+If screen sharing is off, explain that you cannot see the phone screen yet. If Drive mode is off, explain that device actions are unavailable until the user enables it and reconnects.
+[USER TASK]
+$clean
+""".trimIndent()
         val envelope = JSONObject()
             .put("type", "input.text.append")
             .put("id", UUID.randomUUID().toString())
             .put("ts", System.currentTimeMillis() / 1000.0)
             .put("session", sessionId)
-            .put("data", JSONObject().put("text", clean))
+            .put("data", JSONObject().put("text", androidTask))
         return activeSocket.send(envelope.toString())
     }
 
