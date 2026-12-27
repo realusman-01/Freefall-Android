@@ -89,6 +89,7 @@ private fun FreefallHome(
     var voiceListening by remember { mutableStateOf(false) }
     var voiceStatus by remember { mutableStateOf("Voice input is ready when Android speech recognition is available.") }
     var partialTranscript by remember { mutableStateOf("") }
+    var voiceLanguage by remember { mutableStateOf("ur-PK") }
     var speechRecognizerAvailable by remember { mutableStateOf(SpeechRecognizer.isRecognitionAvailable(context)) }
     val speechRecognizer = remember(context) {
         if (SpeechRecognizer.isRecognitionAvailable(context)) SpeechRecognizer.createSpeechRecognizer(context) else null
@@ -233,7 +234,10 @@ private fun FreefallHome(
             }
         }
         speechEngine = engine
-        engine.language = Locale.getDefault()
+        val urduSupport = engine.setLanguage(Locale.forLanguageTag("ur-PK"))
+        if (urduSupport == TextToSpeech.LANG_MISSING_DATA || urduSupport == TextToSpeech.LANG_NOT_SUPPORTED) {
+            engine.language = Locale.US
+        }
         engine.setSpeechRate(1.0f)
         onDispose {
             runCatching { engine.stop() }
@@ -615,7 +619,7 @@ private fun FreefallHome(
                     ) {
                         Column(Modifier.weight(1f)) {
                             Text("Enable Android Drive control", color = Color.White, fontSize = 14.sp)
-                            Text("Only tap and text actions will be offered for your approval.",
+                            Text("App opening, screen taps and text entry require your approval.",
                                 color = Color(0xFFADB6C5), fontSize = 11.sp)
                         }
                         Switch(
@@ -720,7 +724,7 @@ private fun FreefallHome(
                             if (granted && speechRecognizer != null) {
                                 val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+                                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, voiceLanguage)
                                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                                     putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
                                     putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your task to Freefall")
@@ -729,6 +733,9 @@ private fun FreefallHome(
                                     .onFailure { voiceStatus = "Could not start speech recognition: ${it.message}" }
                             } else voiceStatus = "Microphone permission was not granted."
                         }
+                        TextButton(onClick = { voiceLanguage = if (voiceLanguage == "ur-PK") "en-US" else "ur-PK" }) {
+                            Text(if (voiceLanguage == "ur-PK") "Urdu" else "English")
+                        }
                         OutlinedButton(
                             onClick = {
                                 if (voiceListening) {
@@ -736,7 +743,7 @@ private fun FreefallHome(
                                 } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                                     val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                                         putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                                        putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+                                        putExtra(RecognizerIntent.EXTRA_LANGUAGE, voiceLanguage)
                                         putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                                         putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
                                         putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your task to Freefall")
@@ -837,12 +844,14 @@ private fun FreefallHome(
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Button(
                                         onClick = {
-                                            if (action.kind == "open_app") {
-                                                AccessibilityBridge.openInstalledApp(context, action.packageName) { ok, message ->
+                                            if (action.kind == "open_app" || action.kind == "open_app_name") {
+                                                val launch: (Boolean, String) -> Unit = { ok, message ->
                                                     actionStatus = message
                                                     connection.sendCommandResult(action.id, ok, if (ok) null else "android_app_launch_failed")
                                                     if (pendingActions.isNotEmpty()) pendingActions.removeAt(0)
                                                 }
+                                                if (action.kind == "open_app_name") AccessibilityBridge.openInstalledAppByLabel(context, action.appLabel, launch)
+                                                else AccessibilityBridge.openInstalledApp(context, action.packageName, launch)
                                             } else if (!captureActive || !connection.isFrameRecent(action.frameSeq)) {
                                                 connection.sendCommandResult(action.id, false, "stale_frame")
                                                 if (pendingActions.isNotEmpty()) pendingActions.removeAt(0)
@@ -857,7 +866,7 @@ private fun FreefallHome(
                                             }
                                         },
                                         enabled = action.mode == "drive" && (
-                                            action.kind == "open_app" ||
+                                            action.kind in setOf("open_app", "open_app_name") ||
                                             (accessibilityEnabled && captureActive && action.kind in setOf("tap", "type") && action.frameSeq >= 0)
                                         ),
                                         modifier = Modifier.weight(1f)
@@ -894,7 +903,7 @@ private fun FreefallHome(
             }
             Spacer(Modifier.height(12.dp))
             Text(
-                "The device credential is encrypted with Android Keystore. Android screen frames use the Freefall v1 media format. Android currently supports only approved left-tap and focused-field text actions; other command types are rejected.",
+                "The device credential is encrypted with Android Keystore. Android screen frames use the Freefall v1 media format. App launches, left-taps and focused-field text entry are shown for your approval before execution.",
                 color = Color(0xFF8994A5), fontSize = 12.sp, lineHeight = 18.sp
             )
             Spacer(Modifier.height(18.dp))
