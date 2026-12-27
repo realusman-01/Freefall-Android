@@ -16,12 +16,14 @@ data class PendingDeviceAction(
     val text: String = "",
     val rawLine: String = "",
     val frameSeq: Int = -1,
-    val packageName: String = ""
+    val packageName: String = "",
+    val appLabel: String = ""
 ) {
     fun reviewText(): String = when (kind) {
         "tap" -> "Tap screen at x=$x, y=$y (mode: $mode)"
         "type" -> "Type into the currently focused text field: $text (mode: $mode)"
         "open_app" -> "Open installed app: $packageName (mode: $mode)"
+        "open_app_name" -> "Open installed app named: $appLabel (mode: $mode)"
         else -> "Not supported by the Android client: $rawLine"
     }
 }
@@ -55,6 +57,33 @@ object AccessibilityBridge {
         } catch (error: Exception) {
             callback(false, "Could not open $packageName: ${error.message ?: "Android rejected the launch."}")
         }
+    }
+
+    fun openInstalledAppByLabel(context: android.content.Context, label: String, callback: (Boolean, String) -> Unit) {
+        val clean = label.trim().take(80)
+        if (clean.isBlank() || clean.any { it.isISOControl() }) {
+            callback(false, "App launch rejected: invalid app name.")
+            return
+        }
+        val launcher = android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_LAUNCHER)
+        val matches = context.packageManager.queryIntentActivities(launcher, 0).mapNotNull { info ->
+            val appLabel = info.loadLabel(context.packageManager).toString()
+            val activity = info.activityInfo
+            if (appLabel.equals(clean, ignoreCase = true)) appLabel to activity.packageName else null
+        }.distinctBy { it.second }
+        val selected = when {
+            matches.size == 1 -> matches.first()
+            matches.size > 1 -> {
+                callback(false, "More than one installed app is named $clean. Please use its exact app name.")
+                return
+            }
+            else -> null
+        }
+        if (selected == null) {
+            callback(false, "No installed app with the exact name '$clean' was found.")
+            return
+        }
+        openInstalledApp(context, selected.second, callback)
     }
 
     fun approve(action: PendingDeviceAction, callback: (Boolean, String) -> Unit) {
