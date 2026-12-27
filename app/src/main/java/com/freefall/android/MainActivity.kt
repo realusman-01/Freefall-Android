@@ -1,6 +1,8 @@
 package com.freefall.android
 
 import android.os.Bundle
+import android.content.Intent
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
@@ -11,6 +13,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -43,12 +46,20 @@ private fun FreefallHome() {
     var providerMenuOpen by remember { mutableStateOf(false) }
     var providerStatus by remember { mutableStateOf("Load the models enabled by your gateway.") }
     var draft by remember { mutableStateOf("") }
+    var pendingAction by remember { mutableStateOf<PendingDeviceAction?>(null) }
+    var accessibilityEnabled by remember { mutableStateOf(AccessibilityBridge.isEnabled()) }
+    var actionStatus by remember { mutableStateOf("No device action is waiting for approval.") }
     val chatLines = remember { mutableStateListOf<ChatLine>() }
+    val context = LocalContext.current
 
     val connection = remember {
         FreefallConnection(
             onState = { newState -> connectionState = newState },
-            onAssistantText = { reply -> chatLines.add(ChatLine(reply, false)) }
+            onAssistantText = { reply -> chatLines.add(ChatLine(reply, false)) },
+            onPendingAction = { action ->
+                if (pendingAction == null) pendingAction = action
+                else actionStatus = "A second action was held. Approve or reject the current action first."
+            }
         )
     }
 
@@ -248,6 +259,77 @@ private fun FreefallHome() {
                         modifier = Modifier.fillMaxWidth(),
                         enabled = connectionState.connected && draft.isNotBlank()
                     ) { Text("Send task") }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            Card(
+                Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF151922))
+            ) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("Android accessibility control", color = Color.White,
+                        fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Freefall never executes a received action automatically. Review each supported tap or text entry below and approve it yourself. Password fields are blocked.",
+                        color = Color(0xFFADB6C5), fontSize = 12.sp, lineHeight = 18.sp
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        if (accessibilityEnabled) "Accessibility service: enabled" else "Accessibility service: not enabled",
+                        color = if (accessibilityEnabled) Color(0xFF9AD7A5) else Color(0xFFFFC27A),
+                        fontSize = 13.sp
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Open Android Settings") }
+                        OutlinedButton(
+                            onClick = { accessibilityEnabled = AccessibilityBridge.isEnabled() },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Refresh") }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    pendingAction?.let { action ->
+                        Surface(
+                            color = Color(0xFF202B3B),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Column(Modifier.padding(12.dp)) {
+                                Text("Action needs your approval", color = Color(0xFFFFD28A),
+                                    fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                Spacer(Modifier.height(6.dp))
+                                Text(action.reviewText(), color = Color.White, fontSize = 13.sp)
+                                Spacer(Modifier.height(10.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = {
+                                            AccessibilityBridge.approve(action) { ok, message ->
+                                                actionStatus = message
+                                                if (ok) pendingAction = null
+                                                accessibilityEnabled = AccessibilityBridge.isEnabled()
+                                            }
+                                        },
+                                        enabled = accessibilityEnabled,
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text("Approve action") }
+                                    OutlinedButton(
+                                        onClick = {
+                                            pendingAction = null
+                                            actionStatus = "Action rejected by user."
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text("Reject") }
+                                }
+                            }
+                        }
+                    } ?: Text("No pending action.", color = Color(0xFF8994A5), fontSize = 12.sp)
+                    Spacer(Modifier.height(8.dp))
+                    Text(actionStatus, color = Color(0xFFADB6C5), fontSize = 12.sp)
                 }
             }
             Spacer(Modifier.height(16.dp))
