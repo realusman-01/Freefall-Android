@@ -1,9 +1,15 @@
 package com.freefall.android
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
+import java.util.Locale
 import android.provider.Settings
 import android.content.pm.PackageManager
 import rikka.shizuku.Shizuku
@@ -80,6 +86,15 @@ private fun FreefallHome(
     var providerMenuOpen by remember { mutableStateOf(false) }
     var providerStatus by remember { mutableStateOf("Load the models enabled by your gateway.") }
     var draft by remember { mutableStateOf("") }
+    var voiceListening by remember { mutableStateOf(false) }
+    var voiceStatus by remember { mutableStateOf("Voice input is ready when Android speech recognition is available.") }
+    var partialTranscript by remember { mutableStateOf("") }
+    var speechRecognizerAvailable by remember { mutableStateOf(SpeechRecognizer.isRecognitionAvailable(context)) }
+    val speechRecognizer = remember(context) {
+        if (SpeechRecognizer.isRecognitionAvailable(context)) SpeechRecognizer.createSpeechRecognizer(context) else null
+    }
+    var speechEngine by remember { mutableStateOf<TextToSpeech?>(null) }
+    var speechOutputReady by remember { mutableStateOf(false) }
     val pendingActions = remember { mutableStateListOf<PendingDeviceAction>() }
     var accessibilityEnabled by remember { mutableStateOf(AccessibilityBridge.isEnabled()) }
     var actionStatus by remember { mutableStateOf("No device action is waiting for approval.") }
@@ -165,11 +180,75 @@ private fun FreefallHome(
         }
     }
 
+    DisposableEffect(speechRecognizer) {
+        if (speechRecognizer == null) {
+            speechRecognizerAvailable = false
+        } else {
+            speechRecognizer.setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {
+                    voiceListening = true
+                    voiceStatus = "Listening... speak naturally."
+                }
+                override fun onBeginningOfSpeech() { voiceStatus = "Hearing your voice..." }
+                override fun onRmsChanged(rmsdB: Float) = Unit
+                override fun onBufferReceived(buffer: ByteArray?) = Unit
+                override fun onEndOfSpeech() { voiceStatus = "Processing speech..." }
+                override fun onError(error: Int) {
+                    voiceListening = false
+                    voiceStatus = when (error) {
+                        SpeechRecognizer.ERROR_NO_MATCH -> "I could not understand that. Tap the mic and try again."
+                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No speech detected. Tap the mic to try again."
+                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission is required."
+                        else -> "Speech recognition error ($error). Check internet and microphone access."
+                    }
+                }
+                override fun onResults(results: Bundle?) {
+                    voiceListening = false
+                    val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
+                    partialTranscript = ""
+                    if (spoken.isBlank()) {
+                        voiceStatus = "No speech was recognized. Try again."
+                    } else if (connection.sendText(spoken)) {
+                        chatLines.add(ChatLine(spoken, true))
+                        voiceStatus = "Voice task sent to Freefall."
+                    } else {
+                        draft = spoken
+                        voiceStatus = "Voice text is ready. Connect the gateway, then tap Send task."
+                    }
+                }
+                override fun onPartialResults(partialResults: Bundle?) {
+                    partialTranscript = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                    if (partialTranscript.isNotBlank()) voiceStatus = partialTranscript
+                }
+                override fun onEvent(eventType: Int, params: Bundle?) = Unit
+            })
+        }
+        onDispose { runCatching { speechRecognizer?.cancel() }; runCatching { speechRecognizer?.destroy() } }
+    }
+    DisposableEffect(context) {
+        val engine = TextToSpeech(context) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                speechOutputReady = true
+            }
+        }
+        speechEngine = engine
+        engine.language = Locale.getDefault()
+        engine.setSpeechRate(1.0f)
+        onDispose {
+            runCatching { engine.stop() }
+            engine.shutdown()
+            speechEngine = null
+            speechOutputReady = false
+        }
+    }
     val connectionRef = remember { arrayOfNulls<FreefallConnection>(1) }
     val connection = remember {
         FreefallConnection(
             onState = { newState -> connectionState = newState },
-            onAssistantText = { reply -> chatLines.add(ChatLine(reply, false)) },
+            onAssistantText = { reply ->
+                chatLines.add(ChatLine(reply, false))
+                if (speechOutputReady) speechEngine?.speak(reply, TextToSpeech.QUEUE_FLUSH, null, "freefall-${System.currentTimeMillis()}")
+            },
             onPendingAction = { action ->
                 if (pendingActions.size < 12) pendingActions.add(action)
                 else {
@@ -629,12 +708,48 @@ private fun FreefallHome(
                         modifier = Modifier.fillMaxWidth(),
                         minLines = 2,
                         maxLines = 4,
-                        enabled = connectionState.connected,
+                        enabled = true,
                         label = { Text("Describe a task") },
-                        placeholder = { Text("What should Freefall do?") }
+                        placeholder = { Text("Ask Freefall to open an app, navigate, or help build something...") }
                     )
                     Spacer(Modifier.height(8.dp))
-                    Button(
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val microphonePermissionLauncher = rememberLauncherForActivityResult(
+                            ActivityResultContracts.RequestPermission()
+                        ) { granted ->
+                            if (granted && speechRecognizer != null) {
+                                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+                                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                                    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                                    putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your task to Freefall")
+                                }
+                                runCatching { speechRecognizer.startListening(intent); voiceListening = true; voiceStatus = "Starting microphone..." }
+                                    .onFailure { voiceStatus = "Could not start speech recognition: ${it.message}" }
+                            } else voiceStatus = "Microphone permission was not granted."
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                if (voiceListening) {
+                                    speechRecognizer?.stopListening()
+                                } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                                    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                        putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+                                        putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                                        putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                                        putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your task to Freefall")
+                                    }
+                                    runCatching { speechRecognizer?.startListening(intent); voiceListening = true; voiceStatus = "Starting microphone..." }
+                                        .onFailure { voiceStatus = "Could not start speech recognition: ${it.message}" }
+                                } else microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            },
+                            enabled = speechRecognizerAvailable,
+                            modifier = Modifier.weight(1f)
+                        ) { Text(if (voiceListening) "Stop listening" else "Voice input") }
+                        Button(
+                            onClick = {
                         onClick = {
                             val message = draft.trim()
                             if (message.isNotEmpty()) {
@@ -648,9 +763,12 @@ private fun FreefallHome(
                                 }
                             }
                         },
-                        modifier = Modifier.fillMaxWidth(),
-                        enabled = connectionState.connected && draft.isNotBlank()
-                    ) { Text("Send task") }
+                            modifier = Modifier.weight(1f),
+                            enabled = connectionState.connected && draft.isNotBlank()
+                        ) { Text("Send task") }
+                    }
+                    Text(voiceStatus, color = Color(0xFFADB6C5), fontSize = 11.sp, lineHeight = 16.sp)
+                    if (partialTranscript.isNotBlank()) Text(partialTranscript, color = Color(0xFFB9D4FF), fontSize = 12.sp)
                 }
             }
             Spacer(Modifier.height(16.dp))
@@ -720,25 +838,29 @@ private fun FreefallHome(
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Button(
                                         onClick = {
-                                            if (!captureActive || !connection.isFrameRecent(action.frameSeq)) {
+                                            if (action.kind == "open_app") {
+                                                AccessibilityBridge.openInstalledApp(context, action.packageName) { ok, message ->
+                                                    actionStatus = message
+                                                    connection.sendCommandResult(action.id, ok, if (ok) null else "android_app_launch_failed")
+                                                    if (pendingActions.isNotEmpty()) pendingActions.removeAt(0)
+                                                }
+                                            } else if (!captureActive || !connection.isFrameRecent(action.frameSeq)) {
                                                 connection.sendCommandResult(action.id, false, "stale_frame")
                                                 if (pendingActions.isNotEmpty()) pendingActions.removeAt(0)
                                                 actionStatus = "Action rejected because its screen frame is no longer current."
                                             } else {
                                                 AccessibilityBridge.approve(action) { ok, message ->
                                                     actionStatus = message
-                                                    connection.sendCommandResult(
-                                                        action.id, ok,
-                                                        if (ok) null else "android_action_failed"
-                                                    )
-                                                    if (ok && pendingActions.isNotEmpty()) pendingActions.removeAt(0)
+                                                    connection.sendCommandResult(action.id, ok, if (ok) null else "android_action_failed")
+                                                    if (pendingActions.isNotEmpty()) pendingActions.removeAt(0)
                                                     accessibilityEnabled = AccessibilityBridge.isEnabled()
                                                 }
                                             }
                                         },
-                                        enabled = accessibilityEnabled && captureActive &&
-                                            action.kind in setOf("tap", "type") &&
-                                            action.mode == "drive" && action.frameSeq >= 0,
+                                        enabled = action.mode == "drive" && (
+                                            action.kind == "open_app" ||
+                                            (accessibilityEnabled && captureActive && action.kind in setOf("tap", "type") && action.frameSeq >= 0)
+                                        ),
                                         modifier = Modifier.weight(1f)
                                     ) { Text("Approve action") }
                                     OutlinedButton(
