@@ -878,9 +878,20 @@ private fun FreefallHome(
                             },
                             modifier = Modifier.weight(1f),
                             enabled = draft.isNotBlank() && (
-                                queuedTask.isBlank() || !connectionState.status.contains("Connecting", ignoreCase = true)
+                                queuedTask.isBlank() || (
+                                    !connectionState.status.contains("Connecting", ignoreCase = true) &&
+                                    !connectionState.status.contains("Waiting for Freefall brain", ignoreCase = true) &&
+                                    !connectionState.status.contains("Session established", ignoreCase = true)
+                                )
                             )
-                        ) { Text(if (queuedTask.isNotBlank() && connectionState.status.contains("Connecting", ignoreCase = true)) "Connecting..." else if (queuedTask.isNotBlank()) "Retry task" else "Send task") }
+                        ) {
+                            val waiting = queuedTask.isNotBlank() && (
+                                connectionState.status.contains("Connecting", ignoreCase = true) ||
+                                connectionState.status.contains("Waiting for Freefall brain", ignoreCase = true) ||
+                                connectionState.status.contains("Session established", ignoreCase = true)
+                            )
+                            Text(if (waiting) "Connecting..." else if (queuedTask.isNotBlank()) "Retry task" else "Send task")
+                        }
                     }
                     Spacer(Modifier.height(8.dp))
                     OutlinedButton(
