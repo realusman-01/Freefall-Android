@@ -1,0 +1,56 @@
+name: Gateway Docker CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "gateway/**"
+      - ".github/workflows/gateway.yml"
+  pull_request:
+    paths:
+      - "gateway/**"
+      - ".github/workflows/gateway.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  docker-build-and-smoke-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build gateway image
+        run: docker build -f gateway/Dockerfile -t freefall-gateway:test .
+
+      - name: Start gateway
+        run: |
+          docker run -d --name freefall-gateway-test \
+            -p 8000:8000 \
+            -e FREEFALL_GATEWAY_TOKEN=ci-test-token-with-more-than-32-characters \
+            -e FREEFALL_ALLOWED_PROVIDERS=fake:demo \
+            freefall-gateway:test
+
+      - name: Check health and authenticated provider list
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8000/healthz >/dev/null; then break; fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:8000/healthz
+          curl -fsS -H "Authorization: Bearer ci-test-token-with-more-than-32-characters" \
+            http://127.0.0.1:8000/api/providers | grep -F '"fake:demo"'
+          if curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8000/api/providers | grep -q '^200$'; then
+            echo "Provider endpoint accepted a request without a token" >&2
+            exit 1
+          fi
+
+      - name: Print container logs on failure
+        if: failure()
+        run: docker logs freefall-gateway-test || true
+
+      - name: Stop gateway
+        if: always()
+        run: docker rm -f freefall-gateway-test || true
