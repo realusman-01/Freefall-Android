@@ -79,7 +79,9 @@ class FreefallAccessibilityService : AccessibilityService() {
                 if (node.isFocused) add("focused")
                 if (node.isScrollable) add("scrollable")
             }.joinToString(",")
-            rows.add(indent + className + if (label.isNotBlank()) ": " + label else "" + if (flags.isNotBlank()) " [" + flags + "]" else "")
+            val description = if (label.isNotBlank()) ": " + label else ""
+            val state = if (flags.isNotBlank()) " [" + flags + "]" else ""
+            rows.add(indent + className + description + state)
             for (index in 0 until node.childCount) visit(node.getChild(index), depth + 1)
         }
         visit(root, 0)
@@ -93,13 +95,13 @@ class FreefallAccessibilityService : AccessibilityService() {
         }
         when (action.kind) {
             "tap" -> {
-                if (ShizukuBridge.hasPermission()) {
-                    ShizukuBridge.runApprovedTap(action.x, action.y, callback)
-                    return
-                }
                 val dm = resources.displayMetrics
                 if (action.x !in 0 until dm.widthPixels || action.y !in 0 until dm.heightPixels) {
                     callback(false, "Tap rejected: coordinates are outside the current screen.")
+                    return
+                }
+                if (ShizukuBridge.hasPermission()) {
+                    ShizukuBridge.runApprovedTap(action.x, action.y, callback)
                     return
                 }
                 val path = Path().apply { moveTo(action.x.toFloat(), action.y.toFloat()) }
