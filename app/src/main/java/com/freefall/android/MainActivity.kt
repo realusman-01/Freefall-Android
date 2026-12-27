@@ -848,6 +848,7 @@ private fun FreefallHome(
                                         if (connection.sendText(message)) {
                                             chatLines.add(ChatLine(message, true))
                                             draft = ""
+                                            queuedTask = ""
                                         } else {
                                             connectionState = connectionState.copy(
                                                 status = "Task could not be sent. Reconnect and try again."
@@ -872,8 +873,10 @@ private fun FreefallHome(
                                 }
                             },
                             modifier = Modifier.weight(1f),
-                            enabled = draft.isNotBlank() && queuedTask.isBlank()
-                        ) { Text(if (queuedTask.isNotBlank()) "Connecting..." else "Send task") }
+                            enabled = draft.isNotBlank() && (
+                                queuedTask.isBlank() || !connectionState.status.contains("Connecting", ignoreCase = true)
+                            )
+                        ) { Text(if (queuedTask.isNotBlank() && connectionState.status.contains("Connecting", ignoreCase = true)) "Connecting..." else if (queuedTask.isNotBlank()) "Retry task" else "Send task") }
                     }
                     Spacer(Modifier.height(8.dp))
                     OutlinedButton(
