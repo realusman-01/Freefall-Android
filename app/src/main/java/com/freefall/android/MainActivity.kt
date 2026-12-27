@@ -818,19 +818,29 @@ private fun FreefallHome(
                         Button(
                             onClick = {
                                 val message = draft.trim()
-                            if (message.isNotEmpty()) {
-                                if (connection.sendText(message)) {
-                                    chatLines.add(ChatLine(message, true))
-                                    draft = ""
-                                } else {
-                                    connectionState = connectionState.copy(
-                                        status = "Message could not be sent. Check the session connection."
-                                    )
+                                if (message.isNotEmpty()) {
+                                    if (!connectionState.connected) {
+                                        connectionState = connectionState.copy(
+                                            status = if (deviceToken.isBlank()) {
+                                                "Pair this phone first, then connect securely."
+                                            } else if (selectedProvider.isBlank()) {
+                                                "Load and select an AI provider before sending a task."
+                                            } else {
+                                                "Connect securely first. Your task is saved in the text box."
+                                            }
+                                        )
+                                    } else if (connection.sendText(message)) {
+                                        chatLines.add(ChatLine(message, true))
+                                        draft = ""
+                                    } else {
+                                        connectionState = connectionState.copy(
+                                            status = "Task could not be sent. The gateway session may have disconnected. Reconnect and try again."
+                                        )
+                                    }
                                 }
-                            }
-                        },
+                            },
                             modifier = Modifier.weight(1f),
-                            enabled = connectionState.connected && draft.isNotBlank()
+                            enabled = draft.isNotBlank()
                         ) { Text("Send task") }
                     }
                     Spacer(Modifier.height(8.dp))
