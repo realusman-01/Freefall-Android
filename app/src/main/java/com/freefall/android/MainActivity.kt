@@ -11,6 +11,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.core.content.ContextCompat
+import android.content.BroadcastReceiver
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -65,6 +70,7 @@ private fun FreefallHome(
     onPairingCodeConsumed: () -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var deviceToken by remember { mutableStateOf(DeviceCredentialStore.loadToken(context).orEmpty()) }
     var pairingStatus by remember { mutableStateOf(if (deviceToken.isBlank()) "This phone is not paired." else "This phone is paired securely.") }
     var pairingInProgress by remember { mutableStateOf(false) }
@@ -102,6 +108,32 @@ private fun FreefallHome(
             Shizuku.removeRequestPermissionResultListener(shizukuPermissionListener)
         }
     }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                accessibilityEnabled = AccessibilityBridge.isEnabled()
+                shizukuStatus = ShizukuBridge.status()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(receiverContext: android.content.Context?, intent: Intent?) {
+                if (intent?.action != AndroidScreenCaptureService.ACTION_CAPTURE_STATUS) return
+                val active = intent.getBooleanExtra(AndroidScreenCaptureService.EXTRA_CAPTURE_ACTIVE, false)
+                captureActive = active
+                captureStatus = intent.getStringExtra(AndroidScreenCaptureService.EXTRA_CAPTURE_MESSAGE)
+                    ?: if (active) "Screen sharing is active." else "Screen sharing is off."
+            }
+        }
+        ContextCompat.registerReceiver(
+            context, receiver, android.content.IntentFilter(AndroidScreenCaptureService.ACTION_CAPTURE_STATUS),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        onDispose { runCatching { context.unregisterReceiver(receiver) } }
+    }
     val chatLines = remember { mutableStateListOf<ChatLine>() }
     val pendingAction = pendingActions.firstOrNull()
     val setupSteps = listOf(
@@ -126,11 +158,10 @@ private fun FreefallHome(
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(captureIntent)
             else context.startService(captureIntent)
-            captureActive = true
-            captureStatus = "Screen sharing is active. Use Stop to end it."
+            captureStatus = "Android approved screen capture. Starting the visible sharing service..."
         } else {
             captureActive = false
-            captureStatus = "Screen capture permission was not granted."
+            captureStatus = "Screen capture was cancelled. Tap Start sharing and approve the Android system prompt."
         }
     }
 
@@ -477,6 +508,14 @@ private fun FreefallHome(
                     }
                     Spacer(Modifier.height(12.dp))
                     Text(connectionState.status, color = Color(0xFFB9C7D9), fontSize = 12.sp)
+                    if (!connectionState.connected) {
+                        Text(
+                            if (deviceToken.isBlank()) "Gateway access is not an Android permission. Pair this phone first, load a server-enabled model, then tap Connect securely."
+                            else if (selectedProvider.isBlank()) "No model selected. Load provider choices before connecting."
+                            else "No Android permission is needed for the gateway. Check the connection message above; this uses your paired device credential and internet access.",
+                            color = Color(0xFF8994A5), fontSize = 11.sp, lineHeight = 16.sp
+                        )
+                    }
                     if (connectionState.brain.isNotBlank()) {
                         Spacer(Modifier.height(10.dp))
                         Text("Brain: ${connectionState.brain}", color = Color.White, fontSize = 13.sp)
@@ -520,23 +559,27 @@ private fun FreefallHome(
                     Text("Screen sharing", color = Color.White, fontSize = 18.sp,
                         fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(6.dp))
-                    Text("Android will show a system permission prompt and a persistent notification while the screen is shared. Stop sharing at any time.",
+                    Text("Screen sharing uses Android's own one-time consent dialog. You can grant it before or after connecting the AI gateway. A visible notification stays active while sharing.",
                         color = Color(0xFFADB6C5), fontSize = 12.sp, lineHeight = 18.sp)
                     Spacer(Modifier.height(10.dp))
                     Text(captureStatus, color = if (captureActive) Color(0xFF9AD7A5) else Color(0xFFADB6C5), fontSize = 12.sp)
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
-                            onClick = { capturePermissionLauncher.launch(projectionManager.createScreenCaptureIntent()) },
-                            enabled = connectionState.connected && !captureActive,
+                            onClick = {
+                                captureStatus = "Waiting for Android screen-capture consent..."
+                                capturePermissionLauncher.launch(projectionManager.createScreenCaptureIntent())
+                            },
+                            enabled = !captureActive,
                             modifier = Modifier.weight(1f)
                         ) { Text("Start sharing") }
                         OutlinedButton(
                             onClick = {
-                                context.startService(Intent(context, AndroidScreenCaptureService::class.java)
-                                    .setAction(AndroidScreenCaptureService.ACTION_STOP))
-                                captureActive = false
-                                captureStatus = "Screen sharing stopped."
+                                val stopIntent = Intent(context, AndroidScreenCaptureService::class.java)
+                                    .setAction(AndroidScreenCaptureService.ACTION_STOP)
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(stopIntent)
+                                else context.startService(stopIntent)
+                                captureStatus = "Stopping screen sharing..."
                             },
                             enabled = captureActive,
                             modifier = Modifier.weight(1f)
