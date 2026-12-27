@@ -509,7 +509,7 @@ def brain_environment(provider: str, home: Path) -> dict[str, str]:
         "HOME": str(home),
         "PYTHONUNBUFFERED": "1",
         "FREEFALL_PROVIDER": provider,
-        "FREEFALL_DECIDER": os.environ.get("FREEFALL_DECIDER", "local"),
+        "FREEFALL_DECIDER": os.environ.get("FREEFALL_DECIDER", f"structured:{provider}"),
     }
     # Match Freefall's DEFAULT_KEY_ENVS and FREEFALL_<VENDOR>_BASE_URL
     # conventions exactly. Never inherit the gateway token or unrelated secrets.
@@ -576,7 +576,7 @@ async def launch_brain(provider: str) -> tuple[subprocess.Popen, int]:
         "--host", "127.0.0.1",
         "--port", str(port),
         "--provider", provider,
-        "--decider", os.environ.get("FREEFALL_DECIDER", "local"),
+        "--decider", os.environ.get("FREEFALL_DECIDER", f"structured:{provider}"),
         "--only-named-hosted",
     ]
     process = subprocess.Popen(
