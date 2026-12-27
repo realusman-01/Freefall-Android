@@ -83,11 +83,38 @@ def brain_environment(provider: str, home: Path) -> dict[str, str]:
         "FREEFALL_PROVIDER": provider,
         "FREEFALL_DECIDER": os.environ.get("FREEFALL_DECIDER", "local"),
     }
-    for name, value in os.environ.items():
-        if name.endswith("_API_KEY") or name.endswith("_BASE_URL"):
-            if name.startswith(("OPENAI_", "ANTHROPIC_", "GEMINI_", "GOOGLE_",
-                                "OPENROUTER_", "DEEPSEEK_", "MISTRAL_", "AI_GATEWAY_")):
-                env[name] = value
+    # Match Freefall's DEFAULT_KEY_ENVS and FREEFALL_<VENDOR>_BASE_URL
+    # conventions exactly. Never inherit the gateway token or unrelated secrets.
+    provider_key_names = {
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY", "CLAUDE_API_KEY",
+        "GEMINI_API_KEY", "GOOGLE_API_KEY",
+        "OPENROUTER_API_KEY",
+        "DEEPSEEK_API_KEY",
+        "AI_GATEWAY_API_KEY",
+        "OPENAI_COMPATIBLE_API_KEY",
+        "OLLAMA_API_KEY",
+        "DEEPGRAM_API_KEY",
+        "TYPESAFE_API_KEY",
+        "DASHSCOPE_API_KEY",
+        "FREEFALL_DEXTER_KEY",
+    }
+    provider_base_url_names = {
+        "FREEFALL_OPENAI_BASE_URL",
+        "FREEFALL_ANTHROPIC_BASE_URL",
+        "FREEFALL_GEMINI_BASE_URL",
+        "FREEFALL_OPENROUTER_BASE_URL",
+        "FREEFALL_DEEPSEEK_BASE_URL",
+        "FREEFALL_VERCEL_BASE_URL",
+        "FREEFALL_OPENAI_COMPATIBLE_BASE_URL",
+        "FREEFALL_OLLAMA_BASE_URL",
+        "FREEFALL_LMSTUDIO_BASE_URL",
+        "FREEFALL_VLLM_BASE_URL",
+    }
+    for name in provider_key_names | provider_base_url_names:
+        value = os.environ.get(name)
+        if value:
+            env[name] = value
     return env
 
 
