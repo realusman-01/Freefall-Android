@@ -98,11 +98,31 @@ class FreefallAccessibilityService : AccessibilityService() {
                     callback(false, "Typing blocked in password fields.")
                     return
                 }
-                val args = android.os.Bundle().apply {
-                    putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, action.text)
+                if (action.text.isEmpty() || action.text.length > 2000) {
+                    callback(false, "Typing blocked: text must contain 1 to 2,000 characters.")
+                    return
                 }
-                val ok = field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-                callback(ok, if (ok) "Approved text inserted." else "Android could not insert text.")
+                val current = field.text?.toString().orEmpty()
+                val selectionStart = field.textSelectionStart.takeIf { it >= 0 }?.coerceAtMost(current.length)
+                    ?: current.length
+                val selectionEnd = field.textSelectionEnd.takeIf { it >= 0 }?.coerceAtMost(current.length)
+                    ?: selectionStart
+                val from = minOf(selectionStart, selectionEnd)
+                val to = maxOf(selectionStart, selectionEnd)
+                val updated = current.substring(0, from) + action.text + current.substring(to)
+                val args = android.os.Bundle().apply {
+                    putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, updated)
+                }
+                val changed = field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+                if (changed) {
+                    val cursor = from + action.text.length
+                    val selection = android.os.Bundle().apply {
+                        putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, cursor)
+                        putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, cursor)
+                    }
+                    field.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selection)
+                }
+                callback(changed, if (changed) "Approved text inserted at the focused field selection." else "Android could not insert text.")
             }
             else -> callback(false, "Unsupported action. Only tap and focused-field typing are allowed.")
         }
