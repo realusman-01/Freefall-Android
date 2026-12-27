@@ -624,16 +624,6 @@ async def session(websocket: WebSocket):
                 ping_interval=20,
                 open_timeout=12,
             ) as brain:
-                async def phone_to_brain():
-                    while True:
-                        event = await websocket.receive()
-                        if event["type"] == "websocket.disconnect":
-                            return
-                        if event.get("text") is not None:
-                            await brain.send(event["text"])
-                        elif event.get("bytes") is not None:
-                            await brain.send(event["bytes"])
-
                 async def brain_to_phone():
                     async for message in brain:
                         if isinstance(message, str):
@@ -664,16 +654,27 @@ async def session(websocket: WebSocket):
                     task.cancel()
                 await asyncio.gather(*pending, return_exceptions=True)
 
-                if brain_task in done and not phone_disconnected.is_set():
-                    try:
-                        brain_task.result()
-                    except WebSocketDisconnect:
-                        raise RuntimeError("Freefall brain disconnected unexpectedly") from None
-                    except Exception as exc:
-                        raise RuntimeError(
-                            f"Freefall brain transport failed ({type(exc).__name__})"
-                        ) from None
-                    raise RuntimeError("Freefall brain closed the session unexpectedly")
+                if not phone_disconnected.is_set():
+                    if brain_task in done:
+                        try:
+                            brain_task.result()
+                        except WebSocketDisconnect:
+                            raise RuntimeError("Freefall brain disconnected unexpectedly") from None
+                        except Exception as exc:
+                            raise RuntimeError(
+                                f"Freefall brain transport failed ({type(exc).__name__})"
+                            ) from None
+                        raise RuntimeError("Freefall brain closed the session unexpectedly")
+                    if phone_task in done:
+                        try:
+                            phone_task.result()
+                        except WebSocketDisconnect:
+                            pass
+                        except Exception as exc:
+                            raise RuntimeError(
+                                f"Android client transport failed ({type(exc).__name__})"
+                            ) from None
+                        raise RuntimeError("Android client transport closed unexpectedly")
     except WebSocketDisconnect:
         pass
     except Exception as exc:
