@@ -33,19 +33,46 @@ jobs:
             -e FREEFALL_ALLOWED_PROVIDERS=fake:demo \
             freefall-gateway:test
 
-      - name: Check health and authenticated provider list
+      - name: Check health, pairing, and device-scoped authentication
         run: |
+          OWNER_KEY=ci-test-token-with-more-than-32-characters
           for i in $(seq 1 30); do
             if curl -fsS http://127.0.0.1:8000/healthz >/dev/null; then break; fi
             sleep 2
           done
           curl -fsS http://127.0.0.1:8000/healthz
-          curl -fsS -H "Authorization: Bearer ci-test-token-with-more-than-32-characters" \
+          curl -fsS -H "Authorization: Bearer $OWNER_KEY" \
             http://127.0.0.1:8000/api/providers | grep -F '"fake:demo"'
-          if curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8000/api/providers | grep -q '^200$'; then
-            echo "Provider endpoint accepted a request without a token" >&2
+          PAIR_RESPONSE=$(curl -fsS -X POST \
+            -H "Authorization: Bearer $OWNER_KEY" \
+            -H "Content-Type: application/json" \
+            -d '{"device_id":"5b6d8f1c-4e21-4b0c-8a7a-2c93b0e3f111","device_name":"CI Android"}' \
+            http://127.0.0.1:8000/api/pair)
+          DEVICE_TOKEN=$(printf '%s' "$PAIR_RESPONSE" | python3 -c 'import json,sys; print(json.load(sys.stdin)["device_token"])')
+          test -n "$DEVICE_TOKEN"
+          printf '%s' "$PAIR_RESPONSE" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["expires_in_days"] == 90'
+          curl -fsS -H "Authorization: Bearer $DEVICE_TOKEN" \
+            http://127.0.0.1:8000/api/providers | grep -F '"fake:demo"'
+          if curl -s -o /dev/null -w "%{http_code}" \
+            -H "Authorization: Bearer invalid-device-token" \
+            http://127.0.0.1:8000/api/providers | grep -q '^200
+      - name: Print container logs on failure
+        if: failure()
+        run: docker logs freefall-gateway-test || true
+
+      - name: Stop gateway
+        if: always()
+        run: docker rm -f freefall-gateway-test || true
+; then
+            echo "Provider endpoint accepted an invalid device token" >&2
             exit 1
           fi
+          PAIR_STATUS=$(curl -s -o /dev/null -w "%{http_code}" -X POST \
+            -H "Authorization: Bearer invalid-owner-key" \
+            -H "Content-Type: application/json" \
+            -d '{"device_id":"5b6d8f1c-4e21-4b0c-8a7a-2c93b0e3f111","device_name":"CI Android"}' \
+            http://127.0.0.1:8000/api/pair)
+          test "$PAIR_STATUS" = "401"
 
       - name: Print container logs on failure
         if: failure()

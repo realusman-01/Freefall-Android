@@ -122,6 +122,31 @@ private fun FreefallHome() {
 
     connectionRef[0] = connection
 
+    LaunchedEffect(deviceToken) {
+        if (deviceToken.isNotBlank()) {
+            providerStatus = "Loading provider choices..."
+            GatewayApi.loadProviders(deviceToken) { result, error ->
+                if (error != null) {
+                    providerStatus = error
+                    if (error.contains("Pair this phone again")) {
+                        DeviceCredentialStore.clearToken(context)
+                        deviceToken = ""
+                    }
+                } else {
+                    providers = result
+                    if (selectedProvider !in result) {
+                        selectedProvider = result.firstOrNull().orEmpty()
+                    }
+                    providerStatus = if (result.isEmpty()) {
+                        "No providers are enabled on this gateway."
+                    } else {
+                        "${result.size} server-enabled model choice(s) loaded."
+                    }
+                }
+            }
+        }
+    }
+
     DisposableEffect(Unit) {
         onDispose {
             connection.disconnect()
