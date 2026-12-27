@@ -22,10 +22,7 @@ class FreefallShizukuUserService : Binder() {
         val y = data.readInt()
         val outcome = runCatching {
             require(x in 0..10000 && y in 0..10000) { "Tap coordinates were rejected." }
-            val process = ProcessBuilder("input", "tap", x.toString(), y.toString())
-                .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                .redirectError(ProcessBuilder.Redirect.DISCARD)
-                .start()
+            val process = ProcessBuilder("input", "tap", x.toString(), y.toString()).start()
             val finished = process.waitFor(3, TimeUnit.SECONDS)
             if (!finished) {
                 process.destroy()
