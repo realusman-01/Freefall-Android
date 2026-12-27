@@ -32,6 +32,9 @@ class AndroidScreenCaptureService : Service() {
         const val ACTION_STOP = "com.freefall.android.action.STOP_CAPTURE"
         const val EXTRA_RESULT_CODE = "projection_result_code"
         const val EXTRA_RESULT_DATA = "projection_result_data"
+        const val ACTION_CAPTURE_STATUS = "com.freefall.android.action.CAPTURE_STATUS"
+        const val EXTRA_CAPTURE_ACTIVE = "capture_active"
+        const val EXTRA_CAPTURE_MESSAGE = "capture_message"
         private const val CHANNEL_ID = "freefall_screen_capture"
         private const val NOTIFICATION_ID = 4107
     }
@@ -74,9 +77,13 @@ class AndroidScreenCaptureService : Service() {
         try {
             val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             projection = manager.getMediaProjection(resultCode, resultData)
+                ?: error("Android did not create a screen-capture session.")
             startCapture()
-        } catch (_: Exception) {
+            if (virtualDisplay == null) error("Android could not create the screen display.")
+            publishCaptureStatus(true, "Screen sharing is active. Use the notification or app button to stop.")
+        } catch (error: Exception) {
             stopCapture()
+            publishCaptureStatus(false, "Screen sharing could not start: ${error.message ?: "Android rejected the capture session."}")
             stopSelf()
         }
         return START_NOT_STICKY
@@ -124,6 +131,12 @@ class AndroidScreenCaptureService : Service() {
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
             imageReader!!.surface, null, workerHandler
         )
+    }
+
+    private fun publishCaptureStatus(active: Boolean, message: String) {
+        sendBroadcast(Intent(ACTION_CAPTURE_STATUS).setPackage(packageName)
+            .putExtra(EXTRA_CAPTURE_ACTIVE, active)
+            .putExtra(EXTRA_CAPTURE_MESSAGE, message))
     }
 
     private fun imageToJpeg(image: Image): ByteArray? {
@@ -181,6 +194,7 @@ class AndroidScreenCaptureService : Service() {
         worker = null
         workerHandler = null
         stopForeground(STOP_FOREGROUND_REMOVE)
+        publishCaptureStatus(false, "Screen sharing is off.")
     }
 
     override fun onDestroy() {
