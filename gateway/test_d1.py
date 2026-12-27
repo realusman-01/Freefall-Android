@@ -27,9 +27,14 @@ class BrainHomeConfigTests(unittest.TestCase):
 
         with TemporaryDirectory() as directory:
             home = Path(directory)
-            with patch("gateway.main.Path.home", return_value=home):
-                from gateway.main import prepare_brain_home
-                prepare_brain_home(home)
+            import freefall.config as freefall_config
+            from gateway.main import prepare_brain_home
+            prepare_brain_home(home)
+            config_paths = [
+                home / ".config" / "freefall" / "config.toml",
+                home / "freefall.toml",
+            ]
+            with patch.object(freefall_config, "CONFIG_PATHS", config_paths):
                 config = load_config()
             self.assertTrue(config.drive_allowed)
 
