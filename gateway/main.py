@@ -731,9 +731,21 @@ async def live_session(websocket: WebSocket):
     except WebSocketDisconnect:
         pass
     except Exception as exc:
-        print(f"Gemini Live proxy failed: {type(exc).__name__}: {str(exc)[:180]}", flush=True)
+        # Never log the exception string here: upstream WebSocket errors can
+        # contain the Gemini API URL, including its query-string credential.
+        error_type = type(exc).__name__
+        print(f"Gemini Live upstream connection failed: {error_type}", flush=True)
+        status_code = getattr(getattr(exc, "response", None), "status_code", None)
+        if status_code:
+            message = f"Gemini Live provider rejected the connection (HTTP {status_code}). Check the Live model access and server-side API key."
+        elif error_type in {"InvalidURI", "InvalidHandshake", "InvalidStatus"}:
+            message = "Gemini Live provider rejected the WebSocket handshake. Check the Live model and API configuration."
+        else:
+            message = "Railway could not reach the Gemini Live provider. Check the gateway network and try again."
         with suppress(Exception):
-            await websocket.close(code=1011, reason="Gemini Live session failed")
+            await websocket.send_json({"gatewayError": {"message": message, "status": status_code or 0}})
+        with suppress(Exception):
+            await websocket.close(code=1011, reason="Gemini Live upstream connection failed")
 
 
 app = Starlette(routes=[
