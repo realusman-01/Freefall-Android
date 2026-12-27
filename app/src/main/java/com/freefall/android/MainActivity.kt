@@ -750,8 +750,7 @@ private fun FreefallHome(
                         ) { Text(if (voiceListening) "Stop listening" else "Voice input") }
                         Button(
                             onClick = {
-                        onClick = {
-                            val message = draft.trim()
+                                val message = draft.trim()
                             if (message.isNotEmpty()) {
                                 if (connection.sendText(message)) {
                                     chatLines.add(ChatLine(message, true))
