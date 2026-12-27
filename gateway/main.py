@@ -641,20 +641,59 @@ async def session(websocket: WebSocket):
                         else:
                             await websocket.send_bytes(message)
 
-                tasks = {
-                    asyncio.create_task(phone_to_brain()),
-                    asyncio.create_task(brain_to_phone()),
-                }
-                done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+                phone_disconnected = asyncio.Event()
+
+                async def phone_to_brain():
+                    while True:
+                        event = await websocket.receive()
+                        if event["type"] == "websocket.disconnect":
+                            phone_disconnected.set()
+                            return
+                        if event.get("text") is not None:
+                            await brain.send(event["text"])
+                        elif event.get("bytes") is not None:
+                            await brain.send(event["bytes"])
+
+                phone_task = asyncio.create_task(phone_to_brain())
+                brain_task = asyncio.create_task(brain_to_phone())
+                done, pending = await asyncio.wait(
+                    {phone_task, brain_task},
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
                 for task in pending:
                     task.cancel()
                 await asyncio.gather(*pending, return_exceptions=True)
-                for task in done:
-                    with suppress(WebSocketDisconnect, Exception):
-                        task.result()
+
+                if brain_task in done and not phone_disconnected.is_set():
+                    try:
+                        brain_task.result()
+                    except WebSocketDisconnect:
+                        raise RuntimeError("Freefall brain disconnected unexpectedly") from None
+                    except Exception as exc:
+                        raise RuntimeError(
+                            f"Freefall brain transport failed ({type(exc).__name__})"
+                        ) from None
+                    raise RuntimeError("Freefall brain closed the session unexpectedly")
     except WebSocketDisconnect:
         pass
-    except Exception:
+    except Exception as exc:
+        error_type = type(exc).__name__
+        print(f"Freefall session failed: {error_type}", flush=True)
+        error_event = {
+            "type": "error",
+            "id": str(uuid.uuid4()),
+            "session": None,
+            "ts": time.time(),
+            "data": {
+                "code": "gateway_session_failed",
+                "message": (
+                    "The gateway could not establish a working Freefall brain session. "
+                    f"Failure type: {error_type}. Check the Railway gateway logs and provider configuration."
+                ),
+            },
+        }
+        with suppress(Exception):
+            await websocket.send_text(json.dumps(error_event))
         with suppress(Exception):
             await websocket.close(code=1011, reason="Gateway session failed")
     finally:
@@ -735,7 +774,11 @@ async def live_session(websocket: WebSocket):
         # contain the Gemini API URL, including its query-string credential.
         error_type = type(exc).__name__
         print(f"Gemini Live upstream connection failed: {error_type}", flush=True)
-        status_code = getattr(getattr(exc, "response", None), "status_code", None)
+        response = getattr(exc, "response", None)
+        status_code = getattr(response, "status_code", None)
+        reason = getattr(response, "reason_phrase", None) or getattr(response, "reason", None)
+        if reason:
+            print(f"Gemini Live handshake detail: HTTP {status_code or 'unknown'} {str(reason)[:120]}", flush=True)
         if status_code:
             message = f"Gemini Live provider rejected the connection (HTTP {status_code}). Check the Live model access and server-side API key."
         elif error_type in {"InvalidURI", "InvalidHandshake", "InvalidStatus"}:
