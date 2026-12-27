@@ -97,7 +97,7 @@ class D1Connection:
         self.row_factory = None
 
     def execute(self, sql: str, params=()):
-        body = json.dumps({"sql": sql, "params": list(params)}).encode("utf-8")
+        body = json.dumps({"sql": sql, "params": [str(value) for value in params]}).encode("utf-8")
         request = urllib.request.Request(
             self.endpoint,
             data=body,
