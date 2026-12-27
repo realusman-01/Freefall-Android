@@ -546,6 +546,17 @@ def brain_environment(provider: str, home: Path) -> dict[str, str]:
     return env
 
 
+def prepare_brain_home(home: Path) -> None:
+    """Create an isolated Freefall config for an authenticated gateway session."""
+    config_dir = home / ".config" / "freefall"
+    config_dir.mkdir(parents=True, exist_ok=True)
+    config_file = config_dir / "config.toml"
+    # A paired device may request Drive only by sending drive_consent=true.
+    # The brain is loopback-only and has no unauthenticated external client.
+    config_file.write_text("drive_allowed = true\\n", encoding="utf-8")
+    os.chmod(config_file, 0o600)
+
+
 async def launch_brain(provider: str) -> tuple[subprocess.Popen, int]:
     executable = shutil.which("freefall")
     if not executable:
@@ -559,11 +570,7 @@ async def launch_brain(provider: str) -> tuple[subprocess.Popen, int]:
     # client explicitly asks for drive mode and sends drive_consent=true.
     # Freefall otherwise defaults drive_allowed=False for non-owner clients,
     # which rejects session.create before the gateway can establish a session.
-    config_dir = home / ".config" / "freefall"
-    config_dir.mkdir(parents=True, exist_ok=True)
-    config_file = config_dir / "config.toml"
-    config_file.write_text("drive_allowed = true\\n", encoding="utf-8")
-    os.chmod(config_file, 0o600)
+    prepare_brain_home(home)
     command = [
         executable, "serve",
         "--host", "127.0.0.1",
