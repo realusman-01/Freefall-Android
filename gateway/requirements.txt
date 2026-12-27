@@ -1,0 +1,4 @@
+starlette==1.10.0
+uvicorn[standard]==0.57.0
+websockets==15.0.1
+freefall @ git+https://github.com/walidboulanouar/freefall.git@f5e19abac1d4d8f6868625b83ff0ccc30ab6e65d
