@@ -65,6 +65,10 @@ class FreefallAccessibilityService : AccessibilityService() {
         }
         when (action.kind) {
             "tap" -> {
+                if (ShizukuBridge.hasPermission()) {
+                    ShizukuBridge.runApprovedTap(action.x, action.y, callback)
+                    return
+                }
                 val dm = resources.displayMetrics
                 if (action.x !in 0 until dm.widthPixels || action.y !in 0 until dm.heightPixels) {
                     callback(false, "Tap rejected: coordinates are outside the current screen.")
