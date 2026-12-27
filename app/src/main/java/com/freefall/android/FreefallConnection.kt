@@ -60,6 +60,9 @@ class FreefallConnection(
     @Volatile
     private var sessionId: String? = null
 
+    @Volatile
+    private var terminalError: String? = null
+
     private fun publish(state: ConnectionState) {
         latest = state
         mainHandler.post { onState(state) }
@@ -79,6 +82,7 @@ class FreefallConnection(
             sendJpegFrame(jpeg, width, height, scale)
         }
         sessionId = null
+        terminalError = null
 
         val uri = try {
             URI(endpoint.trim())
@@ -122,8 +126,10 @@ class FreefallConnection(
                 val modes = JSONArray().put("dry-run")
                 if (controlEnabled) modes.put("drive")
                 val data = JSONObject()
-                    .put("client", "Freefall-Android/0.3.0")
-                    .put("platform", "android")
+                    .put("client", "Freefall-Android/0.4.4")
+                    // Freefall's protocol only accepts macos/windows/linux. Android
+                    // uses the Linux-style Ctrl modifier convention for planner output.
+                    .put("platform", "linux")
                     .put("mode", selectedMode)
                     .put("modes", modes)
                     .put("input_backend", "android-accessibility")
@@ -213,24 +219,38 @@ class FreefallConnection(
                             val brain = data.optString("brain")
                             val provider = data.optString("provider")
                             val decider = data.optString("decider")
-                            publish(ConnectionState(
-                                status = if (controlEnabled) "Session established. Drive mode is active; every action still requires your approval." else "Session established. Dry-run mode is active.",
-                                brain = brain,
-                                provider = provider,
-                                decider = decider,
-                                connected = true
-                            ))
+                            if (sessionId.isNullOrBlank()) {
+                                terminalError = "Freefall brain returned an invalid session handshake."
+                                publish(ConnectionState(status = terminalError!!))
+                                webSocket.close(1011, "invalid session handshake")
+                            } else {
+                                publish(ConnectionState(
+                                    status = if (controlEnabled) "Session established. Drive mode is active; every action still requires your approval." else "Session established. Dry-run mode is active.",
+                                    brain = brain,
+                                    provider = provider,
+                                    decider = decider,
+                                    connected = true
+                                ))
+                            }
                         }
                         "computer.label.updated" -> {
                             val label = data.optString("label")
                             publish(latest.copy(
                                 status = if (label.isBlank()) "Connected to Freefall brain." else label,
-                                connected = true
+                                connected = !sessionId.isNullOrBlank()
                             ))
                         }
                         "error" -> {
                             val message = data.optString("message", "The Freefall brain reported an error.")
-                            publish(latest.copy(status = message, connected = true))
+                            val code = data.optString("code")
+                            val detail = if (code.isBlank()) message else "$message (code: $code)"
+                            val hasSession = !sessionId.isNullOrBlank()
+                            if (!hasSession) {
+                                terminalError = detail
+                                sessionId = null
+                            }
+                            publish(latest.copy(status = detail, connected = hasSession))
+                            if (!hasSession) webSocket.close(1011, "Freefall session setup failed")
                         }
                     }
                 } catch (_: Exception) {
@@ -239,13 +259,19 @@ class FreefallConnection(
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                publish(latest.copy(status = "Gateway is closing the session.", connected = false))
+                publish(ConnectionState(
+                    status = terminalError ?: "Gateway is closing the session: $reason",
+                    connected = false
+                ))
                 webSocket.close(code, reason)
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 socket = null
-                publish(latest.copy(status = "Disconnected from gateway.", connected = false))
+                publish(ConnectionState(
+                    status = terminalError ?: "Disconnected from gateway.",
+                    connected = false
+                ))
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
@@ -258,7 +284,7 @@ class FreefallConnection(
                     else ->
                         "Connection failed: ${t.message ?: "network error"}"
                 }
-                publish(ConnectionState(status = detail))
+                publish(ConnectionState(status = terminalError ?: detail))
             }
         })
     }
@@ -330,6 +356,7 @@ class FreefallConnection(
     fun sendText(text: String): Boolean {
         val clean = text.trim()
         if (clean.isEmpty() || !latest.connected) return false
+        val activeSession = sessionId ?: return false
         val activeSocket = socket ?: return false
         val androidTask = """
 [ANDROID DEVICE OPERATING RULES]
@@ -343,7 +370,7 @@ $clean
             .put("type", "input.text.append")
             .put("id", UUID.randomUUID().toString())
             .put("ts", System.currentTimeMillis() / 1000.0)
-            .put("session", sessionId)
+            .put("session", activeSession)
             .put("data", JSONObject().put("text", androidTask))
         return activeSocket.send(envelope.toString())
     }
