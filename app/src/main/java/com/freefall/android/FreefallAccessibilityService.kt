@@ -13,12 +13,13 @@ data class PendingDeviceAction(
     val mode: String = "dry-run",
     val x: Int = 0,
     val y: Int = 0,
-    val text: String = ""
+    val text: String = "",
+    val rawLine: String = ""
 ) {
     fun reviewText(): String = when (kind) {
         "tap" -> "Tap screen at x=$x, y=$y (mode: $mode)"
         "type" -> "Type into the currently focused text field: $text (mode: $mode)"
-        else -> "Unsupported action"
+        else -> "Not supported by the Android client: $rawLine"
     }
 }
 
