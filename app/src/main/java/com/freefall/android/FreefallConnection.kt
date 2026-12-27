@@ -122,14 +122,15 @@ class FreefallConnection(
                 val modes = JSONArray().put("dry-run")
                 if (controlEnabled) modes.put("drive")
                 val data = JSONObject()
-                    .put("client", "Freefall-Android/0.2.0")
+                    .put("client", "Freefall-Android/0.3.0")
+                    .put("platform", "android")
                     .put("mode", selectedMode)
                     .put("modes", modes)
                     .put("input_backend", "android-accessibility")
                     .put("capture", "screen")
                     .put("displays", displays)
                     .put("drive_consent", controlEnabled)
-                    .put("capabilities", JSONArray())
+                    .put("capabilities", JSONArray().put("tap").put("type").put("open_app"))
                     .put("confirmations", true)
                     .put("app_notes", false)
 
@@ -166,6 +167,7 @@ class FreefallConnection(
                                     "^click\\s+(-?\\d+(?:\\.\\d+)?)\\s+(-?\\d+(?:\\.\\d+)?)(?:\\s+(left|right|middle))?$",
                                     RegexOption.IGNORE_CASE
                                 ).matchEntire(line)
+                                val openApp = Regex("^open_app\\s+([A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)+)$", RegexOption.IGNORE_CASE).matchEntire(line)
                                 val typed = Regex(
                                     """^type\s+"((?:\\.|[^"\\])*)"$""",
                                     setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
@@ -178,6 +180,10 @@ class FreefallConnection(
                                             y = click.groupValues[2].toDouble().toInt(),
                                             rawLine = line, frameSeq = sourceFrame
                                         )
+                                    openApp != null -> PendingDeviceAction(
+                                        id = cmdId, kind = "open_app", mode = commandMode,
+                                        packageName = openApp.groupValues[1], rawLine = line, frameSeq = sourceFrame
+                                    )
                                     typed != null -> PendingDeviceAction(
                                         id = cmdId, kind = "type", mode = commandMode,
                                         text = unescapeCommandText(typed.groupValues[1]),
