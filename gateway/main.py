@@ -13,6 +13,8 @@ import hashlib
 import subprocess
 import time
 import uuid
+import urllib.request
+import urllib.error
 from contextlib import contextmanager, suppress
 from pathlib import Path
 
@@ -54,12 +56,64 @@ def b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 
 
+class D1Cursor:
+    def __init__(self, payload: dict):
+        self._rows = payload.get("results", [])
+        self.rowcount = int(payload.get("rowcount", 0))
+
+    def fetchone(self):
+        return self._rows[0] if self._rows else None
+
+    def fetchall(self):
+        return self._rows
+
+
+class D1Connection:
+    def __init__(self, endpoint: str, token: str):
+        self.endpoint = endpoint
+        self.token = token
+        self.row_factory = None
+
+    def execute(self, sql: str, params=()):
+        body = json.dumps({"sql": sql, "params": list(params)}).encode("utf-8")
+        request = urllib.request.Request(
+            self.endpoint,
+            data=body,
+            headers={
+                "Authorization": "Bearer " + self.token,
+                "Content-Type": "application/json",
+                "Cache-Control": "no-store",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=15) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+        except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise sqlite3.OperationalError("Cloudflare D1 request failed") from exc
+        if not isinstance(payload, dict) or "error" in payload:
+            raise sqlite3.OperationalError("Cloudflare D1 query failed")
+        return D1Cursor(payload)
+
+    def commit(self):
+        # D1 statements are committed by the binding when execute() returns.
+        return None
+
+    def rollback(self):
+        # D1 HTTP operations are individually atomic; no open transaction exists.
+        return None
+
+    def close(self):
+        return None
+
+
 @contextmanager
 def database_connection():
-    data_root = Path(os.environ.get("FREEFALL_GATEWAY_DATA", "/data"))
-    data_root.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(str(data_root / "freefall-devices.sqlite3"), timeout=10)
-    connection.row_factory = sqlite3.Row
+    endpoint = os.environ.get("FREEFALL_D1_URL", "").strip()
+    token = os.environ.get("FREEFALL_D1_TOKEN", "")
+    if not endpoint.startswith("https://") or len(token) < 32:
+        raise RuntimeError("Cloudflare D1 connection is not configured")
+    connection = D1Connection(endpoint, token)
     try:
         connection.execute("""
             CREATE TABLE IF NOT EXISTS devices (
@@ -78,7 +132,6 @@ def database_connection():
                 used_at INTEGER
             )
         """)
-        connection.commit()
         yield connection
         connection.commit()
     except Exception:
