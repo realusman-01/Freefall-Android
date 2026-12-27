@@ -318,6 +318,13 @@ private fun FreefallHome(
         onDispose { liveVoiceController.release() }
     }
 
+    val liveVoicePermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) liveVoiceController.start(BuildConfig.GATEWAY_LIVE_WSS_URL, deviceToken)
+        else liveVoiceStatus = "Microphone permission is required for Live Voice."
+    }
+
     LaunchedEffect(pairingCode) {
         if (pairingCode.isNotBlank() && deviceToken.isBlank() && !pairingInProgress) {
             pairingInProgress = true
@@ -771,12 +778,6 @@ private fun FreefallHome(
                     )
                     Spacer(Modifier.height(8.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        val liveVoicePermissionLauncher = rememberLauncherForActivityResult(
-                            ActivityResultContracts.RequestPermission()
-                        ) { granted ->
-                            if (granted) liveVoiceController.start(BuildConfig.GATEWAY_LIVE_WSS_URL, deviceToken)
-                            else liveVoiceStatus = "Microphone permission is required for Live Voice."
-                        }
                         val microphonePermissionLauncher = rememberLauncherForActivityResult(
                             ActivityResultContracts.RequestPermission()
                         ) { granted ->
