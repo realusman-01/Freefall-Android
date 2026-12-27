@@ -83,6 +83,7 @@ private fun FreefallHome() {
         }
     }
 
+    val connectionRef = remember { arrayOfNulls<FreefallConnection>(1) }
     val connection = remember {
         FreefallConnection(
             onState = { newState -> connectionState = newState },
@@ -91,11 +92,13 @@ private fun FreefallHome() {
                 if (pendingActions.size < 12) pendingActions.add(action)
                 else {
                     connectionState = connectionState.copy(status = "Action queue is full. Reject or approve the pending actions.")
-                    connection.sendCommandResult(action.id, false, "android_action_queue_full")
+                    connectionRef[0]?.sendCommandResult(action.id, false, "android_action_queue_full")
                 }
             }
         )
     }
+
+    connectionRef[0] = connection
 
     DisposableEffect(Unit) {
         onDispose {
