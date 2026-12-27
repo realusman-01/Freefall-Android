@@ -120,16 +120,17 @@ class FreefallConnection(
                                 val command = commands.optJSONObject(index) ?: continue
                                 val cmdId = command.optString("cmd_id")
                                 val line = command.optString("line").trim()
+                                val commandMode = command.optString("mode", "dry-run")
                                 val tap = Regex("^click\\s+(\\d{1,5})\\s+(\\d{1,5})$", RegexOption.IGNORE_CASE).matchEntire(line)
                                 val type = Regex("^type\\s+(.{1,300})$", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)).matchEntire(line)
                                 val pending = when {
                                     tap != null -> PendingDeviceAction(
-                                        id = cmdId, kind = "tap",
+                                        id = cmdId, kind = "tap", mode = commandMode,
                                         x = tap.groupValues[1].toInt(),
                                         y = tap.groupValues[2].toInt()
                                     )
                                     type != null -> PendingDeviceAction(
-                                        id = cmdId, kind = "type",
+                                        id = cmdId, kind = "type", mode = commandMode,
                                         text = type.groupValues[1]
                                     )
                                     else -> null
