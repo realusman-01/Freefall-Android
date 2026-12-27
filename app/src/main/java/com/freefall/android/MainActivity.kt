@@ -62,6 +62,7 @@ private fun FreefallHome() {
     var inspectorStatus by remember { mutableStateOf("Screen structure stays on this phone and is not uploaded.") }
     var driveMode by remember { mutableStateOf(false) }
     var showDriveConfirm by remember { mutableStateOf(false) }
+    var showStructureShareConfirm by remember { mutableStateOf(false) }
     var captureActive by remember { mutableStateOf(false) }
     var captureStatus by remember { mutableStateOf("Screen sharing is off.") }
     var shizukuStatus by remember { mutableStateOf(ShizukuBridge.status()) }
@@ -154,6 +155,34 @@ private fun FreefallHome() {
             connection.disconnect()
             context.stopService(Intent(context, AndroidScreenCaptureService::class.java))
         }
+    }
+
+    if (showStructureShareConfirm) {
+        AlertDialog(
+            onDismissRequest = { showStructureShareConfirm = false },
+            title = { Text("Share screen structure with AI?") },
+            text = { Text("Only UI element types and interaction flags will be sent. Visible text, content descriptions, and field values are excluded. Do not share if the current app contains information you do not want processed.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showStructureShareConfirm = false
+                    val safeNodes = AccessibilityBridge.currentService()
+                        ?.inspectVisibleWindow(includeText = false).orEmpty()
+                    val safeSummary = safeNodes.take(60).joinToString("\\n")
+                    val payload = "Screen structure (visible text and field values excluded):\\n" + safeSummary
+                    if (safeNodes.isEmpty()) {
+                        inspectorStatus = "No screen structure is available. Inspect the current screen again."
+                    } else if (connection.sendText(payload)) {
+                        chatLines.add(ChatLine("Shared a text-free screen structure snapshot.", true))
+                        inspectorStatus = "Text-free screen structure shared with the connected AI session."
+                    } else {
+                        inspectorStatus = "Could not share. Check that the AI session is connected."
+                    }
+                }) { Text("Share structure") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showStructureShareConfirm = false }) { Text("Cancel") }
+            }
+        )
     }
 
     if (showDriveConfirm) {
@@ -554,6 +583,12 @@ private fun FreefallHome() {
                         accessibilityTree = AccessibilityBridge.currentService()?.inspectVisibleWindow().orEmpty()
                         inspectorStatus = if (accessibilityTree.isEmpty()) "Enable Accessibility and open an app screen first." else "Showing " + accessibilityTree.size + " visible UI node(s). Password values are hidden."
                     }, enabled = accessibilityEnabled, modifier = Modifier.fillMaxWidth()) { Text("Inspect current screen") }
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedButton(
+                        onClick = { showStructureShareConfirm = true },
+                        enabled = connectionState.connected && accessibilityEnabled && accessibilityTree.isNotEmpty(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Share structure with AI") }
                     Text(inspectorStatus, color = Color(0xFFADB6C5), fontSize = 11.sp)
                     if (accessibilityTree.isNotEmpty()) {
                         Surface(color = Color(0xFF10151D), shape = RoundedCornerShape(12.dp)) {
