@@ -112,18 +112,18 @@ class AndroidScreenCaptureService : Service() {
             }
         }, workerHandler)
 
-        virtualDisplay = projection?.createVirtualDisplay(
-            "Freefall Android screen",
-            width, height, density,
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-            imageReader!!.surface, null, workerHandler
-        )
         projection?.registerCallback(object : MediaProjection.Callback() {
             override fun onStop() {
                 stopCapture()
                 stopSelf()
             }
         }, workerHandler)
+        virtualDisplay = projection?.createVirtualDisplay(
+            "Freefall Android screen",
+            width, height, density,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+            imageReader!!.surface, null, workerHandler
+        )
     }
 
     private fun imageToJpeg(image: Image): ByteArray? {
