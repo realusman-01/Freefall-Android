@@ -553,7 +553,7 @@ def prepare_brain_home(home: Path) -> None:
     config_file = config_dir / "config.toml"
     # A paired device may request Drive only by sending drive_consent=true.
     # The brain is loopback-only and has no unauthenticated external client.
-    config_file.write_text("drive_allowed = true\\n", encoding="utf-8")
+    config_file.write_text("drive_allowed = true\n", encoding="utf-8")
     os.chmod(config_file, 0o600)
 
 
