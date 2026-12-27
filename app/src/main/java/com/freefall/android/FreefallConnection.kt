@@ -257,14 +257,14 @@ class FreefallConnection(
         var index = 0
         while (index < value.length) {
             val current = value[index]
-            if (current == '\\\\' && index + 1 < value.length) {
+            if (current == '\\' && index + 1 < value.length) {
                 val next = value[index + 1]
                 output.append(
                     when (next) {
-                        'n' -> '\\n'
-                        't' -> '\\t'
+                        'n' -> '\n'
+                        't' -> '\t'
                         '"' -> '"'
-                        '\\\\' -> '\\\\'
+                        '\\' -> '\\'
                         else -> next
                     }
                 )
