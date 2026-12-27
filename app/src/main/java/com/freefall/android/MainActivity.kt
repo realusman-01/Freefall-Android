@@ -406,7 +406,7 @@ private fun FreefallHome(
             Text("FREEFALL", color = Color(0xFF8AB4F8), fontSize = 13.sp,
                 fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
             Spacer(Modifier.height(10.dp))
-            Text("Android client", color = Color.White, fontSize = 30.sp,
+            Text("Voice-first Android assistant", color = Color.White, fontSize = 27.sp,
                 fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(8.dp))
             Text(
@@ -712,7 +712,7 @@ private fun FreefallHome(
                         fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(5.dp))
                     Text(
-                        "Send a task to the Freefall agent. Replies appear here when the brain emits a say event. This is not a general-purpose chat mode.",
+                        "Talk or type naturally. Freefall can answer, open installed apps and help complete tasks. Device actions appear for your approval.",
                         color = Color(0xFFADB6C5), fontSize = 12.sp, lineHeight = 18.sp
                     )
                     Spacer(Modifier.height(12.dp))
