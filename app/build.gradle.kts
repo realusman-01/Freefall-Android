@@ -10,8 +10,8 @@ android {
         applicationId = "com.freefall.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
         buildConfigField("String", "GATEWAY_HTTPS_BASE_URL", "\"https://freefall-gateway-production.up.railway.app\"")
         buildConfigField("String", "GATEWAY_WSS_URL", "\"wss://freefall-gateway-production.up.railway.app/v1/session\"")
     }
