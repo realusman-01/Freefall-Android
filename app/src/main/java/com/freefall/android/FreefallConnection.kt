@@ -220,6 +220,20 @@ class FreefallConnection(
                                 mainHandler.post { onAssistantText(reply) }
                             }
                         }
+                        "task.updated" -> {
+                            val title = data.optString("title").ifBlank { "Phone task" }
+                            val state = data.optString("state").lowercase()
+                            val notes = data.optJSONArray("notes")
+                            val latestNote = if (notes != null && notes.length() > 0) notes.optString(notes.length() - 1) else ""
+                            val status = when (state) {
+                                "active" -> "Working: $title"
+                                "done" -> if (latestNote.isNotBlank()) "Completed: $latestNote" else "Task completed: $title"
+                                "stopped" -> if (latestNote.isNotBlank()) "Task stopped: $latestNote" else "Task stopped: $title"
+                                "queued" -> "Queued: $title"
+                                else -> "Task $state: $title"
+                            }
+                            publish(latest.copy(status = status, connected = !sessionId.isNullOrBlank()))
+                        }
                         "session.created" -> {
                             sessionId = data.optString("session").takeIf { it.isNotBlank() }
                             val brain = data.optString("brain")
