@@ -175,12 +175,17 @@ class FreefallConnection(
                                 ).matchEntire(line)
                                 val openApp = Regex("^open_app\\s+([A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)+)$", RegexOption.IGNORE_CASE).matchEntire(line)
                                 val openAppName = Regex("^open_app_name\\s+(.+)$", RegexOption.IGNORE_CASE).matchEntire(line)
+                                val clickText = Regex("""^click_text\s+\"((?:\\.|[^\"\\])*)\"$""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)).matchEntire(line)
                                 val openCommand = Regex("""^open\s+"((?:\\.|[^"\\])*)"$""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)).matchEntire(line)
                                 val typed = Regex(
                                     """^type\s+"((?:\\.|[^"\\])*)"$""",
                                     setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
                                 ).matchEntire(line)
                                 val pending = when {
+                                    clickText != null -> PendingDeviceAction(
+                                        id = cmdId, kind = "click_text", mode = commandMode,
+                                        text = unescapeCommandText(clickText.groupValues[1]), rawLine = line
+                                    )
                                     click != null && (click.groupValues[3].isBlank() || click.groupValues[3].equals("left", true)) ->
                                         PendingDeviceAction(
                                             id = cmdId, kind = "tap", mode = commandMode,
@@ -361,7 +366,7 @@ class FreefallConnection(
         val activeSocket = socket ?: return false
         val androidTask = """
 [ANDROID DEVICE OPERATING RULES]
-You are assisting on the user's Android phone. If the user asks to open an installed app, issue a computer.commands action whose line is: open "Exact visible app name" and mode is drive. Wait for the user to approve that app launch. Then use fresh screen frames to plan taps and focused-field typing through ordinary computer.commands actions. The phone will ask the user to approve each action.
+You are assisting on the user's Android phone. If the user asks to open an installed app, issue a computer.commands action whose line is: open "Exact visible app name" and mode is drive. Wait for the user to approve that app launch. Then use click_text \"Exact visible label\" for a clearly named visible control or chat row, and wait for user approval; the phone matches that label locally without uploading screen text. Use fresh screen frames and coordinate taps only when there is no exact accessible label. The phone will ask the user to approve each action.
 For WhatsApp or Telegram messages, identify the recipient and prepare the exact message first. Tell the user what will be sent and wait for a clear confirmation before tapping the final Send button. Never claim an action succeeded until the phone reports success. Do not request, read aloud, or enter passwords, PINs, or one-time codes.
 If screen sharing is off, explain that you cannot see the phone screen yet. If Drive mode is off, explain that device actions are unavailable until the user enables it and reconnects.
 [USER TASK]
