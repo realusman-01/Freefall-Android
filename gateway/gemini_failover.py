@@ -12,7 +12,7 @@ import re
 
 
 TRANSIENT_STATUSES = frozenset({429, 500, 502, 503, 504})
-_STATUS_RE = re.compile(r"\\bHTTP (\\d{3})\\b")
+_STATUS_RE = re.compile(r"\bHTTP (\d{3})\b")
 
 
 def install_gemini_failover() -> bool:
