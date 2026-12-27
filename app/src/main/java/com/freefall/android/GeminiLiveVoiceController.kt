@@ -16,6 +16,8 @@ import android.media.AudioTrack.WRITE_BLOCKING
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
 import android.os.Process
+import android.os.Handler
+import android.os.Looper
 import android.util.Base64
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -47,6 +49,9 @@ class GeminiLiveVoiceController(
     private val worker = Executors.newSingleThreadExecutor()
     private val audioWorker = Executors.newSingleThreadExecutor()
     private val active = AtomicBoolean(false)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    @Volatile private var setupCompleted = false
+    @Volatile private var setupTimeout: Runnable? = null
     @Volatile private var socket: WebSocket? = null
     @Volatile private var recorder: AudioRecord? = null
     @Volatile private var player: AudioTrack? = null
@@ -66,6 +71,9 @@ class GeminiLiveVoiceController(
             return
         }
         active.set(true)
+        setupCompleted = false
+        setupTimeout?.let(mainHandler::removeCallbacks)
+        setupTimeout = null
         gatewayFailure = null
         try {
             ContextCompat.startForegroundService(context, Intent(context, LiveVoiceForegroundService::class.java))
@@ -85,6 +93,19 @@ class GeminiLiveVoiceController(
                     webSocket.close(1000, "voice stopped")
                     return
                 }
+                val timeout = Runnable {
+                    if (active.get() && !setupCompleted) {
+                        val message = "Gemini Live setup timed out. The gateway connected, but Gemini did not confirm the voice session. Check the Live API response and model access."
+                        gatewayFailure = message
+                        active.set(false)
+                        stopAudio()
+                        stopForegroundMicService()
+                        socket?.close(1011, "Gemini Live setup timeout")
+                        onStatus(message)
+                    }
+                }
+                setupTimeout = timeout
+                mainHandler.postDelayed(timeout, 20_000L)
                 val functionSchema = JSONObject()
                     .put("name", "delegate_device_task")
                     .put("description", "Delegate an Android phone task to Freefall's device-control agent. Use for app navigation, opening apps, searching chats, typing and multi-step tasks. Never claim completion until the device agent reports it. Device actions require user approval and messages require explicit confirmation before sending.")
@@ -95,7 +116,7 @@ class GeminiLiveVoiceController(
                             .put("description", "The complete user-requested Android task, preserving names and exact message content.")))
                         .put("required", JSONArray().put("task")))
                 val tools = JSONArray().put(
-                    JSONObject().put("function_declarations", JSONArray().put(functionSchema))
+                    JSONObject().put("functionDeclarations", JSONArray().put(functionSchema))
                 )
                 val setupConfig = JSONObject()
                     .put("model", "models/gemini-3.8-live")
@@ -125,17 +146,32 @@ class GeminiLiveVoiceController(
                     if (gatewayError != null) {
                         val message = gatewayError.optString("message", "The Live gateway rejected the upstream connection.")
                         gatewayFailure = message
+                        setupTimeout?.let(mainHandler::removeCallbacks)
+                        setupTimeout = null
+                        active.set(false)
+                        stopAudio()
+                        stopForegroundMicService()
                         onStatus(message)
+                        webSocket.close(1011, "Live gateway rejected setup")
                         return
                     }
                     val apiError = event.optJSONObject("error")
                     if (apiError != null) {
                         val message = apiError.optString("message", "Gemini Live rejected the session configuration.")
                         gatewayFailure = "Gemini Live error: $message"
+                        setupTimeout?.let(mainHandler::removeCallbacks)
+                        setupTimeout = null
+                        active.set(false)
+                        stopAudio()
+                        stopForegroundMicService()
                         onStatus(gatewayFailure!!)
+                        webSocket.close(1011, "Gemini Live setup rejected")
                         return
                     }
                     if (event.has("setupComplete")) {
+                        setupCompleted = true
+                        setupTimeout?.let(mainHandler::removeCallbacks)
+                        setupTimeout = null
                         onStatus("Live Voice is active. Speak naturally.")
                         startAudioCapture()
                     }
@@ -179,6 +215,8 @@ class GeminiLiveVoiceController(
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                setupTimeout?.let(mainHandler::removeCallbacks)
+                setupTimeout = null
                 active.set(false)
                 stopAudio()
                 stopForegroundMicService()
@@ -187,6 +225,8 @@ class GeminiLiveVoiceController(
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                setupTimeout?.let(mainHandler::removeCallbacks)
+                setupTimeout = null
                 active.set(false)
                 stopAudio()
                 stopForegroundMicService()
@@ -306,6 +346,8 @@ class GeminiLiveVoiceController(
 
     fun stop() {
         val wasActive = active.getAndSet(false)
+        setupTimeout?.let(mainHandler::removeCallbacks)
+        setupTimeout = null
         socket?.close(1000, "user stopped Live Voice")
         socket = null
         stopAudio()
