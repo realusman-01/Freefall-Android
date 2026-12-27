@@ -508,6 +508,11 @@ def brain_environment(provider: str, home: Path) -> dict[str, str]:
         "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
         "HOME": str(home),
         "PYTHONUNBUFFERED": "1",
+        # Load the startup hook only in the isolated Freefall child process.
+        "PYTHONPATH": "/app/gateway",
+        "FREEFALL_GEMINI_FALLBACK_MODEL": os.environ.get(
+            "FREEFALL_GEMINI_FALLBACK_MODEL", "gemini-3.5-flash-lite"
+        ),
         "FREEFALL_PROVIDER": provider,
         "FREEFALL_DECIDER": os.environ.get("FREEFALL_DECIDER", f"structured:{provider}"),
     }
