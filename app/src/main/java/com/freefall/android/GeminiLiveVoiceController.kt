@@ -276,6 +276,8 @@ class GeminiLiveVoiceController(
         onStatus("Live Voice stopped. Microphone is off.")
     }
 
+    fun isActive(): Boolean = active.get()
+
     fun release() {
         stop()
         worker.shutdownNow()
