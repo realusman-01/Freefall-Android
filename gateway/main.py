@@ -8,6 +8,8 @@ import os
 import secrets
 import shutil
 import socket
+import sqlite3
+import hashlib
 import subprocess
 import time
 import uuid
@@ -52,6 +54,93 @@ def b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 
 
+def database_connection() -> sqlite3.Connection:
+    data_root = Path(os.environ.get("FREEFALL_GATEWAY_DATA", "/data"))
+    data_root.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(str(data_root / "freefall-devices.sqlite3"), timeout=10)
+    connection.row_factory = sqlite3.Row
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS devices (
+            device_id TEXT PRIMARY KEY,
+            device_name TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            last_seen INTEGER NOT NULL,
+            revoked_at INTEGER
+        )
+    """)
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS pairing_codes (
+            code_hash TEXT PRIMARY KEY,
+            created_at INTEGER NOT NULL,
+            expires_at INTEGER NOT NULL,
+            used_at INTEGER
+        )
+    """)
+    connection.commit()
+    return connection
+
+
+def register_device(device_id: str, device_name: str) -> None:
+    now = int(time.time())
+    with database_connection() as db:
+        db.execute("""
+            INSERT INTO devices(device_id, device_name, created_at, last_seen, revoked_at)
+            VALUES (?, ?, ?, ?, NULL)
+            ON CONFLICT(device_id) DO UPDATE SET
+                device_name=excluded.device_name,
+                last_seen=excluded.last_seen,
+                revoked_at=NULL
+        """, (device_id, device_name, now, now))
+
+
+def device_is_active(device_id: str, device_name: str) -> bool:
+    now = int(time.time())
+    with database_connection() as db:
+        row = db.execute(
+            "SELECT revoked_at FROM devices WHERE device_id = ?", (device_id,)
+        ).fetchone()
+        if row is None:
+            # Adopt tokens issued before the durable registry was introduced.
+            db.execute(
+                "INSERT INTO devices(device_id, device_name, created_at, last_seen) VALUES (?, ?, ?, ?)",
+                (device_id, device_name or "Android device", now, now),
+            )
+            return True
+        if row["revoked_at"] is not None:
+            return False
+        db.execute(
+            "UPDATE devices SET last_seen = ? WHERE device_id = ?", (now, device_id)
+        )
+        return True
+
+
+def create_pairing_code() -> tuple[str, int]:
+    code = secrets.token_urlsafe(24)
+    now = int(time.time())
+    expires = now + 5 * 60
+    digest = hashlib.sha256(code.encode("utf-8")).hexdigest()
+    with database_connection() as db:
+        db.execute("DELETE FROM pairing_codes WHERE expires_at < ? OR used_at IS NOT NULL", (now,))
+        db.execute(
+            "INSERT INTO pairing_codes(code_hash, created_at, expires_at) VALUES (?, ?, ?)",
+            (digest, now, expires),
+        )
+    return code, expires
+
+
+def consume_pairing_code(code: str) -> bool:
+    if not code or len(code) > 128:
+        return False
+    now = int(time.time())
+    digest = hashlib.sha256(code.encode("utf-8")).hexdigest()
+    with database_connection() as db:
+        cursor = db.execute("""
+            UPDATE pairing_codes SET used_at = ?
+            WHERE code_hash = ? AND used_at IS NULL AND expires_at >= ?
+        """, (now, digest, now))
+        return cursor.rowcount == 1
+
+
 def issue_device_token(device_id: str, device_name: str) -> tuple[str, int]:
     now = int(time.time())
     expires = now + 90 * 24 * 60 * 60
@@ -91,6 +180,7 @@ def valid_device_token(token: str) -> bool:
             and 1 <= len(payload["sub"]) <= 64
             and isinstance(payload.get("exp"), int)
             and int(time.time()) < payload["exp"]
+            and device_is_active(payload["sub"], str(payload.get("name", "Android device")))
         )
     except (ValueError, TypeError, KeyError, RuntimeError):
         return False
@@ -105,19 +195,67 @@ def authorized(headers) -> bool:
         return False
 
 
+OWNER_PORTAL_HTML = """<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Freefall Owner Portal</title>
+<style>
+body{margin:0;background:#0b0d12;color:#eef3fb;font:16px system-ui;padding:24px}
+main{max-width:560px;margin:8vh auto;background:#151922;border:1px solid #283243;border-radius:20px;padding:24px}
+h1{margin-top:0}p{color:#adb6c5;line-height:1.5}input,button{box-sizing:border-box;width:100%;padding:14px;border-radius:12px;margin:8px 0;background:#0e131b;color:#fff;border:1px solid #3a4658}
+button{background:#294b78;border:0;font-weight:700}a{color:#9fc5ff;overflow-wrap:anywhere}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#0e131b;padding:12px;border-radius:10px}
+.small{font-size:12px;color:#8994a5}
+</style>
+<main><h1>Freefall Owner Portal</h1>
+<p>Generate a one-time pairing link for this phone. The owner key is sent only to this gateway over HTTPS and is not saved by this page.</p>
+<label for="key">Railway Gateway Owner Key</label>
+<input id="key" type="password" autocomplete="current-password" placeholder="Enter owner key">
+<button id="make">Generate one-time pairing link</button>
+<p id="status" role="status"></p><div id="result" hidden><a id="open"></a><p class="small">This link expires in 5 minutes and works once.</p><button id="copy">Copy pairing link</button></div>
+<script>
+const key=document.getElementById('key'),status=document.getElementById('status'),result=document.getElementById('result'),link=document.getElementById('open');
+document.getElementById('make').onclick=async()=>{
+ status.textContent='Creating secure pairing link...';result.hidden=true;
+ try{
+  const r=await fetch('/api/pairing-codes',{method:'POST',headers:{Authorization:'Bearer '+key.value}});
+  const d=await r.json();if(!r.ok)throw new Error(d.error||'Request failed');
+  link.href=d.pairing_uri;link.textContent='Open Freefall and pair this phone';result.hidden=false;
+  status.textContent='Pairing link created. Open it on the phone with Freefall installed.';
+ }catch(e){status.textContent=e.message||'Could not create link.'}
+};
+document.getElementById('copy').onclick=async()=>{try{await navigator.clipboard.writeText(link.href);status.textContent='Link copied.'}catch(e){status.textContent='Tap the link above to open Freefall.'}};
+</script></main></html>"""
+
+
 async def health(_request):
     return JSONResponse({"ok": True, "service": "freefall-android-gateway"})
 
 
-async def pair_device(request):
+async def create_pairing_code_route(request):
     if not master_authorized(request.headers):
         return JSONResponse({"error": "owner authorization required"}, status_code=401)
     try:
+        code, expires = create_pairing_code()
+        return JSONResponse({
+            "pairing_code": code,
+            "expires_at": expires,
+            "expires_in_seconds": 300,
+            "pairing_uri": "freefall://pair?code=" + code,
+        })
+    except (RuntimeError, sqlite3.Error, OSError):
+        return JSONResponse({"error": "could not create pairing code"}, status_code=503)
+
+
+async def pair_device(request):
+    try:
         body = await request.json()
+        code = str(body.get("pairing_code", ""))
         device_id = str(uuid.UUID(str(body.get("device_id", ""))))
         device_name = str(body.get("device_name", "Android device")).strip()
         if not device_name or len(device_name) > 64 or any(ord(c) < 32 for c in device_name):
             return JSONResponse({"error": "invalid device name"}, status_code=400)
+        if not consume_pairing_code(code):
+            return JSONResponse({"error": "pairing link is invalid, expired, or already used"}, status_code=401)
+        register_device(device_id, device_name)
         token, expires = issue_device_token(device_id, device_name)
         return JSONResponse({
             "device_token": token,
@@ -128,8 +266,46 @@ async def pair_device(request):
         })
     except (ValueError, TypeError, AttributeError):
         return JSONResponse({"error": "invalid pairing request"}, status_code=400)
-    except RuntimeError:
-        return JSONResponse({"error": "gateway authentication is not configured"}, status_code=503)
+    except (RuntimeError, sqlite3.Error, OSError):
+        return JSONResponse({"error": "gateway storage or authentication is not configured"}, status_code=503)
+
+
+async def list_devices(request):
+    if not master_authorized(request.headers):
+        return JSONResponse({"error": "owner authorization required"}, status_code=401)
+    try:
+        with database_connection() as db:
+            rows = db.execute("""
+                SELECT device_id, device_name, created_at, last_seen, revoked_at
+                FROM devices ORDER BY created_at DESC
+            """).fetchall()
+        return JSONResponse({"devices": [dict(row) for row in rows]})
+    except (sqlite3.Error, OSError):
+        return JSONResponse({"error": "device registry unavailable"}, status_code=503)
+
+
+async def revoke_device(request):
+    if not master_authorized(request.headers):
+        return JSONResponse({"error": "owner authorization required"}, status_code=401)
+    try:
+        device_id = str(uuid.UUID(request.path_params.get("device_id", "")))
+        now = int(time.time())
+        with database_connection() as db:
+            cursor = db.execute(
+                "UPDATE devices SET revoked_at = ? WHERE device_id = ? AND revoked_at IS NULL",
+                (now, device_id),
+            )
+        if cursor.rowcount == 0:
+            return JSONResponse({"error": "device not found or already revoked"}, status_code=404)
+        return JSONResponse({"ok": True, "device_id": device_id, "revoked_at": now})
+    except (ValueError, TypeError):
+        return JSONResponse({"error": "invalid device id"}, status_code=400)
+    except (sqlite3.Error, OSError):
+        return JSONResponse({"error": "device registry unavailable"}, status_code=503)
+
+
+async def owner_portal(_request):
+    return HTMLResponse(OWNER_PORTAL_HTML)
 
 
 async def providers(request):
@@ -326,7 +502,11 @@ async def session(websocket: WebSocket):
 
 app = Starlette(routes=[
     Route("/healthz", health, methods=["GET"]),
+    Route("/owner", owner_portal, methods=["GET"]),
     Route("/api/providers", providers, methods=["GET"]),
+    Route("/api/pairing-codes", create_pairing_code_route, methods=["POST"]),
     Route("/api/pair", pair_device, methods=["POST"]),
+    Route("/api/devices", list_devices, methods=["GET"]),
+    Route("/api/devices/{device_id}/revoke", revoke_device, methods=["POST"]),
     WebSocketRoute("/v1/session", session),
 ])
