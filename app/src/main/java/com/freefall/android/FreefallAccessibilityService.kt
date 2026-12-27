@@ -101,7 +101,7 @@ class FreefallAccessibilityService : AccessibilityService() {
                     return
                 }
                 if (ShizukuBridge.hasPermission()) {
-                    ShizukuBridge.runApprovedTap(action.x, action.y, callback)
+                    ShizukuBridge.runApprovedTap(this, action.x, action.y, callback)
                     return
                 }
                 val path = Path().apply { moveTo(action.x.toFloat(), action.y.toFloat()) }
