@@ -253,8 +253,28 @@ class FreefallConnection(
     }
 
     private fun unescapeCommandText(value: String): String {
-        return value.replace("\\n", "\n").replace("\\t", "\t")
-            .replace("\\\"", "\"").replace("\\\\", "\\")
+        val output = StringBuilder(value.length)
+        var index = 0
+        while (index < value.length) {
+            val current = value[index]
+            if (current == '\\\\' && index + 1 < value.length) {
+                val next = value[index + 1]
+                output.append(
+                    when (next) {
+                        'n' -> '\\n'
+                        't' -> '\\t'
+                        '"' -> '"'
+                        '\\\\' -> '\\\\'
+                        else -> next
+                    }
+                )
+                index += 2
+            } else {
+                output.append(current)
+                index += 1
+            }
+        }
+        return output.toString()
     }
 
     fun sendJpegFrame(jpeg: ByteArray, width: Int, height: Int, scale: Float): Boolean {
