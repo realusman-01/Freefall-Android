@@ -180,6 +180,7 @@ private fun FreefallHome(
         }
     }
 
+    val connectionRef = remember { arrayOfNulls<FreefallConnection>(1) }
     DisposableEffect(speechRecognizer) {
         if (speechRecognizer == null) {
             speechRecognizerAvailable = false
@@ -208,7 +209,7 @@ private fun FreefallHome(
                     partialTranscript = ""
                     if (spoken.isBlank()) {
                         voiceStatus = "No speech was recognized. Try again."
-                    } else if (connection.sendText(spoken)) {
+                    } else if (connectionRef[0]?.sendText(spoken) == true) {
                         chatLines.add(ChatLine(spoken, true))
                         voiceStatus = "Voice task sent to Freefall."
                     } else {
@@ -241,7 +242,6 @@ private fun FreefallHome(
             speechOutputReady = false
         }
     }
-    val connectionRef = remember { arrayOfNulls<FreefallConnection>(1) }
     val connection = remember {
         FreefallConnection(
             onState = { newState -> connectionState = newState },
