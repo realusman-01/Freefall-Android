@@ -72,6 +72,9 @@ class FreefallConnection(
         density: Float
     ) {
         disconnect(updateUi = false)
+        FrameRelay.attach { jpeg, width, height, scale ->
+            sendJpegFrame(jpeg, width, height, scale)
+        }
         sessionId = null
 
         val uri = try {
@@ -162,7 +165,7 @@ class FreefallConnection(
                                 val typed = Regex(
                                     """^type\s+"((?:\\.|[^"\\])*)"$""",
                                     setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
-                                ).matchEntire(line)                               ).matchEntire(line)
+                                ).matchEntire(line)
                                 val pending = when {
                                     click != null && (click.groupValues[3].isBlank() || click.groupValues[3].equals("left", true)) ->
                                         PendingDeviceAction(
