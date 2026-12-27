@@ -89,10 +89,18 @@ class D1Connection:
         try:
             with urllib.request.urlopen(request, timeout=15) as response:
                 payload = json.loads(response.read().decode("utf-8"))
-        except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError) as exc:
-            raise sqlite3.OperationalError("Cloudflare D1 request failed") from exc
+        except urllib.error.HTTPError as exc:
+            detail = exc.read(512).decode("utf-8", errors="replace")
+            raise sqlite3.OperationalError(
+                f"Cloudflare D1 HTTP {exc.code}: {detail[:180]}"
+            ) from exc
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise sqlite3.OperationalError(
+                f"Cloudflare D1 network request failed: {type(exc).__name__}"
+            ) from exc
         if not isinstance(payload, dict) or "error" in payload:
-            raise sqlite3.OperationalError("Cloudflare D1 query failed")
+            detail = str(payload.get("error", "invalid D1 response")) if isinstance(payload, dict) else "invalid D1 response"
+            raise sqlite3.OperationalError(f"Cloudflare D1 query failed: {detail[:180]}")
         return D1Cursor(payload)
 
     def commit(self):
@@ -358,7 +366,8 @@ async def health(_request):
             "service": "freefall-android-gateway",
             "registry": registry,
         })
-    except (RuntimeError, sqlite3.Error, OSError, KeyError, TypeError, ValueError):
+    except (RuntimeError, sqlite3.Error, OSError, KeyError, TypeError, ValueError) as exc:
+        print(f"Device registry healthcheck failed: {type(exc).__name__}: {str(exc)[:220]}", flush=True)
         return JSONResponse({"ok": False, "error": "device registry unavailable"}, status_code=503)
 
 
