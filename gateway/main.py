@@ -779,12 +779,25 @@ async def live_session(websocket: WebSocket):
                             await live.send(event["bytes"])
 
                 async def gemini_to_phone():
+                    setup_complete = False
                     try:
                         async for message in live:
                             if isinstance(message, str):
+                                try:
+                                    setup_complete = setup_complete or "setupComplete" in json.loads(message)
+                                except (ValueError, TypeError):
+                                    pass
                                 await websocket.send_text(message)
                             else:
                                 await websocket.send_bytes(message)
+                        if not setup_complete:
+                            code = getattr(live, "close_code", None)
+                            reason = str(getattr(live, "close_reason", "") or "")
+                            detail = f"Gemini Live upstream closed before setupComplete (code {code or 'unknown'})."
+                            if reason:
+                                detail += " " + reason[:180]
+                            with suppress(Exception):
+                                await websocket.send_json({"gatewayError": {"message": detail, "status": int(code) if isinstance(code, int) else 0}})
                     except WebSocketDisconnect:
                         raise
                     except Exception as exc:
