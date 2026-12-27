@@ -190,7 +190,7 @@ class FreefallConnection(
                                         )
                                     openAppName != null || openCommand != null -> PendingDeviceAction(
                                         id = cmdId, kind = "open_app_name", mode = commandMode,
-                                        appLabel = (openAppName?.groupValues?.get(1) ?: openCommand?.groupValues?.get(1).orEmpty()).trim().removeSurrounding("\\\""), rawLine = line, frameSeq = sourceFrame
+                                        appLabel = (openAppName?.groupValues?.get(1) ?: openCommand?.groupValues?.get(1).orEmpty()).trim().trim('"'), rawLine = line, frameSeq = sourceFrame
                                     )
                                     openApp != null -> PendingDeviceAction(
                                         id = cmdId, kind = "open_app", mode = commandMode,
