@@ -577,8 +577,7 @@ private fun FreefallHome(
                             onClick = {
                                 val stopIntent = Intent(context, AndroidScreenCaptureService::class.java)
                                     .setAction(AndroidScreenCaptureService.ACTION_STOP)
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(stopIntent)
-                                else context.startService(stopIntent)
+                                context.startService(stopIntent)
                                 captureStatus = "Stopping screen sharing..."
                             },
                             enabled = captureActive,
