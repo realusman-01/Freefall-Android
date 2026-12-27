@@ -53,20 +53,10 @@ jobs:
           printf '%s' "$PAIR_RESPONSE" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["expires_in_days"] == 90'
           curl -fsS -H "Authorization: Bearer $DEVICE_TOKEN" \
             http://127.0.0.1:8000/api/providers | grep -F '"fake:demo"'
-          if curl -s -o /dev/null -w "%{http_code}" \
+          INVALID_STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
             -H "Authorization: Bearer invalid-device-token" \
-            http://127.0.0.1:8000/api/providers | grep -q '^200
-      - name: Print container logs on failure
-        if: failure()
-        run: docker logs freefall-gateway-test || true
-
-      - name: Stop gateway
-        if: always()
-        run: docker rm -f freefall-gateway-test || true
-; then
-            echo "Provider endpoint accepted an invalid device token" >&2
-            exit 1
-          fi
+            http://127.0.0.1:8000/api/providers)
+          test "$INVALID_STATUS" = "401"
           PAIR_STATUS=$(curl -s -o /dev/null -w "%{http_code}" -X POST \
             -H "Authorization: Bearer invalid-owner-key" \
             -H "Content-Type: application/json" \
