@@ -1,0 +1,101 @@
+package com.freefall.android
+
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.graphics.Path
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import android.text.InputType
+
+data class PendingDeviceAction(
+    val id: String,
+    val kind: String,
+    val x: Int = 0,
+    val y: Int = 0,
+    val text: String = ""
+) {
+    fun reviewText(): String = when (kind) {
+        "tap" -> "Tap screen at x=$x, y=$y"
+        "type" -> "Type into the currently focused text field: $text"
+        else -> "Unsupported action"
+    }
+}
+
+object AccessibilityBridge {
+    @Volatile private var activeService: FreefallAccessibilityService? = null
+
+    internal fun attach(service: FreefallAccessibilityService) { activeService = service }
+    internal fun detach(service: FreefallAccessibilityService) {
+        if (activeService === service) activeService = null
+    }
+
+    fun isEnabled(): Boolean = activeService != null
+
+    fun approve(action: PendingDeviceAction, callback: (Boolean, String) -> Unit) {
+        val service = activeService
+        if (service == null) {
+            callback(false, "Enable Freefall Accessibility in Android Settings first.")
+            return
+        }
+        service.performApproved(action, callback)
+    }
+}
+
+class FreefallAccessibilityService : AccessibilityService() {
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        AccessibilityBridge.attach(this)
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
+    override fun onInterrupt() = Unit
+
+    override fun onDestroy() {
+        AccessibilityBridge.detach(this)
+        super.onDestroy()
+    }
+
+    internal fun performApproved(action: PendingDeviceAction, callback: (Boolean, String) -> Unit) {
+        when (action.kind) {
+            "tap" -> {
+                val dm = resources.displayMetrics
+                if (action.x !in 0 until dm.widthPixels || action.y !in 0 until dm.heightPixels) {
+                    callback(false, "Tap rejected: coordinates are outside the current screen.")
+                    return
+                }
+                val path = Path().apply { moveTo(action.x.toFloat(), action.y.toFloat()) }
+                val gesture = GestureDescription.Builder()
+                    .addStroke(GestureDescription.StrokeDescription(path, 0, 90))
+                    .build()
+                val accepted = dispatchGesture(gesture, object : GestureResultCallback() {
+                    override fun onCompleted(gestureDescription: GestureDescription?) {
+                        callback(true, "Approved tap completed.")
+                    }
+                    override fun onCancelled(gestureDescription: GestureDescription?) {
+                        callback(false, "Android cancelled the tap.")
+                    }
+                }, null)
+                if (!accepted) callback(false, "Android did not accept the tap gesture.")
+            }
+            "type" -> {
+                val root = rootInActiveWindow
+                val field = root?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                if (field == null || !field.isEditable) {
+                    callback(false, "Typing blocked: no focused editable field was found.")
+                    return
+                }
+                if (field.isPassword || (field.inputType and InputType.TYPE_TEXT_VARIATION_PASSWORD) != 0 ||
+                    (field.inputType and InputType.TYPE_NUMBER_VARIATION_PASSWORD) != 0) {
+                    callback(false, "Typing blocked in password fields.")
+                    return
+                }
+                val args = android.os.Bundle().apply {
+                    putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, action.text)
+                }
+                val ok = field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+                callback(ok, if (ok) "Approved text inserted." else "Android could not insert text.")
+            }
+            else -> callback(false, "Unsupported action. Only tap and focused-field typing are allowed.")
+        }
+    }
+}
