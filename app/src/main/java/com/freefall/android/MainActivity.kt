@@ -58,6 +58,8 @@ private fun FreefallHome() {
     val pendingActions = remember { mutableStateListOf<PendingDeviceAction>() }
     var accessibilityEnabled by remember { mutableStateOf(AccessibilityBridge.isEnabled()) }
     var actionStatus by remember { mutableStateOf("No device action is waiting for approval.") }
+    var accessibilityTree by remember { mutableStateOf<List<String>>(emptyList()) }
+    var inspectorStatus by remember { mutableStateOf("Screen structure stays on this phone and is not uploaded.") }
     var driveMode by remember { mutableStateOf(false) }
     var showDriveConfirm by remember { mutableStateOf(false) }
     var captureActive by remember { mutableStateOf(false) }
