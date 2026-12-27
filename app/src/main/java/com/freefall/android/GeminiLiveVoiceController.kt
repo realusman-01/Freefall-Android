@@ -1,6 +1,8 @@
 package com.freefall.android
 
 import android.content.Context
+import android.content.Intent
+import androidx.core.content.ContextCompat
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.AudioTrack
@@ -63,6 +65,13 @@ class GeminiLiveVoiceController(
             return
         }
         active.set(true)
+        try {
+            ContextCompat.startForegroundService(context, Intent(context, LiveVoiceForegroundService::class.java))
+        } catch (error: Exception) {
+            active.set(false)
+            onStatus("Android could not start the microphone foreground service: ${error.message ?: "permission unavailable"}")
+            return
+        }
         onStatus("Connecting to Gemini Live...")
         val request = Request.Builder()
             .url(uri)
@@ -156,6 +165,7 @@ class GeminiLiveVoiceController(
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 active.set(false)
                 stopAudio()
+                stopForegroundMicService()
                 socket = null
                 onStatus("Live Voice disconnected.")
             }
@@ -163,6 +173,7 @@ class GeminiLiveVoiceController(
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 active.set(false)
                 stopAudio()
+                stopForegroundMicService()
                 socket = null
                 onStatus(when (response?.code) {
                     401, 403 -> "Gateway rejected this device credential."
@@ -272,12 +283,17 @@ class GeminiLiveVoiceController(
         noiseSuppressor = null
     }
 
+    private fun stopForegroundMicService() {
+        runCatching { context.stopService(Intent(context, LiveVoiceForegroundService::class.java)) }
+    }
+
     fun stop() {
-        if (!active.getAndSet(false)) return
+        val wasActive = active.getAndSet(false)
         socket?.close(1000, "user stopped Live Voice")
         socket = null
         stopAudio()
-        onStatus("Live Voice stopped. Microphone is off.")
+        stopForegroundMicService()
+        if (wasActive) onStatus("Live Voice stopped. Microphone is off.")
     }
 
     fun isActive(): Boolean = active.get()
