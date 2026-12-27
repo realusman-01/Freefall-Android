@@ -10,6 +10,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -29,7 +30,15 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun FreefallHome() {
     var endpoint by remember { mutableStateOf("") }
-    var status by remember { mutableStateOf("Backend not configured") }
+    var accessToken by remember { mutableStateOf("") }
+    var connectionState by remember { mutableStateOf(ConnectionState()) }
+    val connection = remember {
+        FreefallConnection { newState -> connectionState = newState }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { connection.disconnect() }
+    }
 
     Surface(Modifier.fillMaxSize(), color = Color(0xFF0B0D12)) {
         Column(
@@ -39,58 +48,81 @@ private fun FreefallHome() {
             Text("FREEFALL", color = Color(0xFF8AB4F8), fontSize = 13.sp,
                 fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
             Spacer(Modifier.height(10.dp))
-            Text("Your Android client", color = Color.White, fontSize = 30.sp,
+            Text("Android client", color = Color.White, fontSize = 30.sp,
                 fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(8.dp))
             Text(
-                "Connect to your own Freefall brain. Provider credentials stay on the backend, never inside this APK.",
+                "Connect through an authenticated gateway. The gateway protects the Freefall brain and keeps model-provider credentials on the backend.",
                 color = Color(0xFFADB6C5), fontSize = 14.sp, lineHeight = 21.sp
             )
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(22.dp))
             Card(
                 Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = Color(0xFF151922))
             ) {
                 Column(Modifier.padding(18.dp)) {
-                    Text("Brain connection", color = Color.White, fontSize = 18.sp,
+                    Text("Secure gateway", color = Color.White, fontSize = 18.sp,
                         fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(6.dp))
-                    Text("Use a secure WSS address ending in /v1/session.",
+                    Text("Gateway URL must use WSS and end in /v1/session.",
                         color = Color(0xFFADB6C5), fontSize = 13.sp)
                     Spacer(Modifier.height(14.dp))
                     OutlinedTextField(
                         value = endpoint,
-                        onValueChange = { endpoint = it },
+                        onValueChange = { endpoint = it.trim() },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
-                        label = { Text("Freefall WSS endpoint") },
-                        placeholder = { Text("wss://your-server.example/v1/session") }
+                        label = { Text("Gateway WSS URL") },
+                        placeholder = { Text("wss://example.com/v1/session") }
                     )
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = accessToken,
+                        onValueChange = { accessToken = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        label = { Text("Gateway access token") }
+                    )
+                    Spacer(Modifier.height(14.dp))
                     Button(
                         onClick = {
-                            status = if (endpoint.startsWith("wss://") &&
-                                endpoint.endsWith("/v1/session")) {
-                                "Address format looks valid. Connection support is not implemented yet."
+                            if (connectionState.connected) {
+                                connection.disconnect()
                             } else {
-                                "Enter a secure wss:// address ending in /v1/session."
+                                connection.connect(endpoint, accessToken)
                             }
                         },
                         modifier = Modifier.fillMaxWidth()
-                    ) { Text("Check address") }
-                    Spacer(Modifier.height(10.dp))
-                    Text(status, color = Color(0xFFB9C7D9), fontSize = 12.sp)
+                    ) {
+                        Text(if (connectionState.connected) "Disconnect" else "Connect securely")
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Text(connectionState.status, color = Color(0xFFB9C7D9), fontSize = 12.sp)
+                    if (connectionState.brain.isNotBlank()) {
+                        Spacer(Modifier.height(10.dp))
+                        Text("Brain: ${connectionState.brain}", color = Color.White, fontSize = 13.sp)
+                    }
+                    if (connectionState.provider.isNotBlank()) {
+                        Text("Active model: ${connectionState.provider}",
+                            color = Color(0xFFB9D4FF), fontSize = 13.sp)
+                    }
+                    if (connectionState.decider.isNotBlank()) {
+                        Text("Decision model: ${connectionState.decider}",
+                            color = Color(0xFFADB6C5), fontSize = 12.sp)
+                    }
                 }
             }
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 StatusPill("Protocol v1")
-                StatusPill("Dry-run first")
+                StatusPill("Dry-run only")
+                StatusPill("WSS")
             }
             Spacer(Modifier.height(12.dp))
             Text(
-                "Provider selection will be loaded from the connected Freefall brain. No provider API key is requested by this app.",
+                "The access token is kept only in memory and is not saved. This build verifies the authenticated session handshake only. Screen capture, model switching and computer control are not enabled yet.",
                 color = Color(0xFF8994A5), fontSize = 12.sp, lineHeight = 18.sp
             )
         }
