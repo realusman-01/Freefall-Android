@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import hmac
+import json
 import os
 import secrets
 import shutil
 import socket
 import subprocess
+import time
+import uuid
 from contextlib import suppress
 from pathlib import Path
 
@@ -32,14 +36,100 @@ def allowed_providers() -> list[str]:
     return list(dict.fromkeys(items))
 
 
-def authorized(headers) -> bool:
+def bearer_value(headers) -> str:
     supplied = headers.get("authorization", "")
-    expected = "Bearer " + gateway_token()
-    return hmac.compare_digest(supplied.encode(), expected.encode())
+    return supplied[7:].strip() if supplied.startswith("Bearer ") else ""
+
+
+def master_authorized(headers) -> bool:
+    try:
+        return hmac.compare_digest(bearer_value(headers).encode(), gateway_token().encode())
+    except RuntimeError:
+        return False
+
+
+def b64url(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def issue_device_token(device_id: str, device_name: str) -> tuple[str, int]:
+    now = int(time.time())
+    expires = now + 90 * 24 * 60 * 60
+    payload = {
+        "iss": "freefall-gateway",
+        "scope": "device",
+        "sub": device_id,
+        "name": device_name,
+        "iat": now,
+        "exp": expires,
+    }
+    encoded = b64url(json.dumps(payload, separators=(",", ":"), sort_keys=True).encode())
+    signing_input = "ffdev1." + encoded
+    signature = hmac.new(gateway_token().encode(), signing_input.encode(), "sha256").digest()
+    return signing_input + "." + b64url(signature), expires
+
+
+def valid_device_token(token: str) -> bool:
+    if len(token) > 4096:
+        return False
+    parts = token.split(".")
+    if len(parts) != 3 or parts[0] != "ffdev1":
+        return False
+    encoded = parts[1]
+    signing_input = "ffdev1." + encoded
+    try:
+        expected = hmac.new(gateway_token().encode(), signing_input.encode(), "sha256").digest()
+        supplied = base64.urlsafe_b64decode(parts[2] + "=" * (-len(parts[2]) % 4))
+        if not hmac.compare_digest(expected, supplied):
+            return False
+        raw = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4))
+        payload = json.loads(raw)
+        return (
+            payload.get("iss") == "freefall-gateway"
+            and payload.get("scope") == "device"
+            and isinstance(payload.get("sub"), str)
+            and 1 <= len(payload["sub"]) <= 64
+            and isinstance(payload.get("exp"), int)
+            and int(time.time()) < payload["exp"]
+        )
+    except (ValueError, TypeError, KeyError, RuntimeError):
+        return False
+
+
+def authorized(headers) -> bool:
+    if master_authorized(headers):
+        return True
+    try:
+        return valid_device_token(bearer_value(headers))
+    except RuntimeError:
+        return False
 
 
 async def health(_request):
     return JSONResponse({"ok": True, "service": "freefall-android-gateway"})
+
+
+async def pair_device(request):
+    if not master_authorized(request.headers):
+        return JSONResponse({"error": "owner authorization required"}, status_code=401)
+    try:
+        body = await request.json()
+        device_id = str(uuid.UUID(str(body.get("device_id", ""))))
+        device_name = str(body.get("device_name", "Android device")).strip()
+        if not device_name or len(device_name) > 64 or any(ord(c) < 32 for c in device_name):
+            return JSONResponse({"error": "invalid device name"}, status_code=400)
+        token, expires = issue_device_token(device_id, device_name)
+        return JSONResponse({
+            "device_token": token,
+            "device_id": device_id,
+            "device_name": device_name,
+            "expires_at": expires,
+            "expires_in_days": 90
+        })
+    except (ValueError, TypeError, AttributeError):
+        return JSONResponse({"error": "invalid pairing request"}, status_code=400)
+    except RuntimeError:
+        return JSONResponse({"error": "gateway authentication is not configured"}, status_code=503)
 
 
 async def providers(request):
@@ -237,5 +327,6 @@ async def session(websocket: WebSocket):
 app = Starlette(routes=[
     Route("/healthz", health, methods=["GET"]),
     Route("/api/providers", providers, methods=["GET"]),
+    Route("/api/pair", pair_device, methods=["POST"]),
     WebSocketRoute("/v1/session", session),
 ])

@@ -44,8 +44,11 @@ private data class ChatLine(val text: String, val fromUser: Boolean)
 
 @Composable
 private fun FreefallHome() {
-    var endpoint by remember { mutableStateOf("") }
-    var accessToken by remember { mutableStateOf("") }
+    val context = LocalContext.current
+    var ownerKey by remember { mutableStateOf("") }
+    var deviceToken by remember { mutableStateOf(DeviceCredentialStore.loadToken(context).orEmpty()) }
+    var pairingStatus by remember { mutableStateOf(if (deviceToken.isBlank()) "This phone is not paired." else "This phone is paired securely.") }
+    var pairingInProgress by remember { mutableStateOf(false) }
     var connectionState by remember { mutableStateOf(ConnectionState()) }
     var providers by remember { mutableStateOf<List<String>>(emptyList()) }
     var selectedProvider by remember { mutableStateOf("") }
@@ -78,7 +81,6 @@ private fun FreefallHome() {
         }
     }
     val chatLines = remember { mutableStateListOf<ChatLine>() }
-    val context = LocalContext.current
     val pendingAction = pendingActions.firstOrNull()
     val projectionManager = remember(context) {
         context.getSystemService(android.content.Context.MEDIA_PROJECTION_SERVICE) as android.media.projection.MediaProjectionManager
@@ -211,33 +213,78 @@ private fun FreefallHome() {
                     Text("Secure gateway", color = Color.White, fontSize = 18.sp,
                         fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(6.dp))
-                    Text("Use your gateway HTTPS/WSS address.",
-                        color = Color(0xFFADB6C5), fontSize = 13.sp)
-                    Spacer(Modifier.height(14.dp))
-                    OutlinedTextField(
-                        value = endpoint,
-                        onValueChange = { endpoint = it.trim() },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        label = { Text("Gateway WSS URL") },
-                        placeholder = { Text("wss://example.com/v1/session") }
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = accessToken,
-                        onValueChange = { accessToken = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        label = { Text("Gateway access token") }
+                    Text(
+                        "Pair once with your Railway owner key. The key is used only for this exchange and is never saved.",
+                        color = Color(0xFFADB6C5), fontSize = 13.sp, lineHeight = 19.sp
                     )
                     Spacer(Modifier.height(12.dp))
+                    if (deviceToken.isBlank()) {
+                        OutlinedTextField(
+                            value = ownerKey,
+                            onValueChange = { ownerKey = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            label = { Text("One-time Gateway Owner Key") },
+                            placeholder = { Text("Paste the Railway key here") }
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Button(
+                            onClick = {
+                                pairingInProgress = true
+                                pairingStatus = "Pairing this phone..."
+                                GatewayApi.pair(
+                                    ownerKey.trim(),
+                                    DeviceCredentialStore.deviceId(context),
+                                    DeviceCredentialStore.deviceName()
+                                ) { result, error ->
+                                    pairingInProgress = false
+                                    if (error != null || result == null) {
+                                        pairingStatus = error ?: "Pairing failed."
+                                    } else {
+                                        DeviceCredentialStore.saveToken(context, result.deviceToken)
+                                        deviceToken = result.deviceToken
+                                        ownerKey = ""
+                                        pairingStatus = "Paired: ${result.deviceName}. Credential expires in ${result.expiresInDays} days."
+                                    }
+                                }
+                            },
+                            enabled = !pairingInProgress && ownerKey.isNotBlank(),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(if (pairingInProgress) "Pairing..." else "Pair this device")
+                        }
+                    } else {
+                        Text("Device credential is encrypted with Android Keystore.",
+                            color = Color(0xFF9AD7A5), fontSize = 12.sp)
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = {
+                                connection.disconnect()
+                                DeviceCredentialStore.clearToken(context)
+                                deviceToken = ""
+                                providers = emptyList()
+                                selectedProvider = ""
+                                providerStatus = "Pair this phone to load available models."
+                                pairingStatus = "This phone has been unpaired locally."
+                            },
+                            enabled = !connectionState.connected,
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Unpair this phone") }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(pairingStatus, color = Color(0xFFB9C7D9), fontSize = 12.sp)
+                    Spacer(Modifier.height(14.dp))
                     OutlinedButton(
                         onClick = {
                             providerStatus = "Loading provider choices..."
-                            GatewayApi.loadProviders(endpoint, accessToken) { result, error ->
+                            GatewayApi.loadProviders(deviceToken) { result, error ->
                                 if (error != null) {
                                     providerStatus = error
+                                    if (error.contains("Pair this phone again")) {
+                                        DeviceCredentialStore.clearToken(context)
+                                        deviceToken = ""
+                                    }
                                 } else {
                                     providers = result
                                     if (selectedProvider !in result) {
@@ -251,6 +298,7 @@ private fun FreefallHome() {
                                 }
                             }
                         },
+                        enabled = deviceToken.isNotBlank(),
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("Load provider choices") }
                     Spacer(Modifier.height(6.dp))
@@ -296,7 +344,7 @@ private fun FreefallHome() {
                             } else {
                                 val metrics = context.resources.displayMetrics
                                 connection.connect(
-                                    endpoint, accessToken, selectedProvider, driveMode,
+                                    BuildConfig.GATEWAY_WSS_URL, deviceToken, selectedProvider, driveMode,
                                     metrics.widthPixels, metrics.heightPixels, metrics.density
                                 )
                             }
@@ -541,7 +589,7 @@ private fun FreefallHome() {
             }
             Spacer(Modifier.height(12.dp))
             Text(
-                "The access token stays in memory only. Android screen frames use the Freefall v1 media format. Android currently supports only approved left-tap and focused-field text actions; other command types are rejected.",
+                "The device credential is encrypted with Android Keystore. Android screen frames use the Freefall v1 media format. Android currently supports only approved left-tap and focused-field text actions; other command types are rejected.",
                 color = Color(0xFF8994A5), fontSize = 12.sp, lineHeight = 18.sp
             )
             Spacer(Modifier.height(18.dp))
