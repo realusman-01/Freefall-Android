@@ -1,10 +1,14 @@
 package com.freefall.android
 
-import android.os.Bundle
+import android.app.Activity
 import android.content.Intent
+import android.os.Build
+import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -46,25 +50,75 @@ private fun FreefallHome() {
     var providerMenuOpen by remember { mutableStateOf(false) }
     var providerStatus by remember { mutableStateOf("Load the models enabled by your gateway.") }
     var draft by remember { mutableStateOf("") }
-    var pendingAction by remember { mutableStateOf<PendingDeviceAction?>(null) }
+    val pendingActions = remember { mutableStateListOf<PendingDeviceAction>() }
     var accessibilityEnabled by remember { mutableStateOf(AccessibilityBridge.isEnabled()) }
     var actionStatus by remember { mutableStateOf("No device action is waiting for approval.") }
+    var driveMode by remember { mutableStateOf(false) }
+    var showDriveConfirm by remember { mutableStateOf(false) }
+    var captureActive by remember { mutableStateOf(false) }
+    var captureStatus by remember { mutableStateOf("Screen sharing is off.") }
     val chatLines = remember { mutableStateListOf<ChatLine>() }
     val context = LocalContext.current
+    val pendingAction = pendingActions.firstOrNull()
+    val projectionManager = remember(context) {
+        context.getSystemService(android.content.Context.MEDIA_PROJECTION_SERVICE) as android.media.projection.MediaProjectionManager
+    }
+    val capturePermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val permissionData = result.data
+        if (result.resultCode == Activity.RESULT_OK && permissionData != null) {
+            val captureIntent = Intent(context, AndroidScreenCaptureService::class.java).apply {
+                action = AndroidScreenCaptureService.ACTION_START
+                putExtra(AndroidScreenCaptureService.EXTRA_RESULT_CODE, result.resultCode)
+                putExtra(AndroidScreenCaptureService.EXTRA_RESULT_DATA, permissionData)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(captureIntent)
+            else context.startService(captureIntent)
+            captureActive = true
+            captureStatus = "Screen sharing is active. Use Stop to end it."
+        } else {
+            captureActive = false
+            captureStatus = "Screen capture permission was not granted."
+        }
+    }
 
     val connection = remember {
         FreefallConnection(
             onState = { newState -> connectionState = newState },
             onAssistantText = { reply -> chatLines.add(ChatLine(reply, false)) },
             onPendingAction = { action ->
-                if (pendingAction == null) pendingAction = action
-                else actionStatus = "A second action was held. Approve or reject the current action first."
+                if (pendingActions.size < 12) pendingActions.add(action)
+                else {
+                    connectionState = connectionState.copy(status = "Action queue is full. Reject or approve the pending actions.")
+                    connection.sendCommandResult(action.id, false, "android_action_queue_full")
+                }
             }
         )
     }
 
     DisposableEffect(Unit) {
-        onDispose { connection.disconnect() }
+        onDispose {
+            connection.disconnect()
+            context.stopService(Intent(context, AndroidScreenCaptureService::class.java))
+        }
+    }
+
+    if (showDriveConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDriveConfirm = false },
+            title = { Text("Enable Drive mode?") },
+            text = { Text("Freefall may request screen actions. Nothing will happen automatically: each supported tap or text entry must be approved in this app. You can disconnect or stop screen sharing at any time.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    driveMode = true
+                    showDriveConfirm = false
+                }) { Text("Enable Drive mode") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDriveConfirm = false }) { Text("Cancel") }
+            }
+        )
     }
 
     Surface(Modifier.fillMaxSize(), color = Color(0xFF0B0D12)) {
@@ -166,12 +220,20 @@ private fun FreefallHome() {
                         onClick = {
                             if (connectionState.connected) {
                                 connection.disconnect()
+                                context.stopService(Intent(context, AndroidScreenCaptureService::class.java))
+                                captureActive = false
+                                captureStatus = "Screen sharing stopped."
+                                pendingActions.clear()
                             } else if (selectedProvider.isBlank()) {
                                 connectionState = connectionState.copy(
                                     status = "Load and select a provider before connecting."
                                 )
                             } else {
-                                connection.connect(endpoint, accessToken, selectedProvider)
+                                val metrics = context.resources.displayMetrics
+                                connection.connect(
+                                    endpoint, accessToken, selectedProvider, driveMode,
+                                    metrics.widthPixels, metrics.heightPixels, metrics.density
+                                )
                             }
                         },
                         modifier = Modifier.fillMaxWidth()
@@ -191,6 +253,59 @@ private fun FreefallHome() {
                     if (connectionState.decider.isNotBlank()) {
                         Text("Decision model: ${connectionState.decider}",
                             color = Color(0xFFADB6C5), fontSize = 12.sp)
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Enable Android Drive control", color = Color.White, fontSize = 14.sp)
+                            Text("Only tap and text actions will be offered for your approval.",
+                                color = Color(0xFFADB6C5), fontSize = 11.sp)
+                        }
+                        Switch(
+                            checked = driveMode,
+                            onCheckedChange = { enabled ->
+                                if (enabled) showDriveConfirm = true else driveMode = false
+                            },
+                            enabled = !connectionState.connected
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            Card(
+                Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF151922))
+            ) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("Screen sharing", color = Color.White, fontSize = 18.sp,
+                        fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(6.dp))
+                    Text("Android will show a system permission prompt and a persistent notification while the screen is shared. Stop sharing at any time.",
+                        color = Color(0xFFADB6C5), fontSize = 12.sp, lineHeight = 18.sp)
+                    Spacer(Modifier.height(10.dp))
+                    Text(captureStatus, color = if (captureActive) Color(0xFF9AD7A5) else Color(0xFFADB6C5), fontSize = 12.sp)
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { capturePermissionLauncher.launch(projectionManager.createScreenCaptureIntent()) },
+                            enabled = connectionState.connected && !captureActive,
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Start sharing") }
+                        OutlinedButton(
+                            onClick = {
+                                context.startService(Intent(context, AndroidScreenCaptureService::class.java)
+                                    .setAction(AndroidScreenCaptureService.ACTION_STOP))
+                                captureActive = false
+                                captureStatus = "Screen sharing stopped."
+                            },
+                            enabled = captureActive,
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Stop sharing") }
                     }
                 }
             }
@@ -314,18 +429,23 @@ private fun FreefallHome() {
                                                     action.id, ok,
                                                     if (ok) null else "android_action_failed"
                                                 )
-                                                if (ok) pendingAction = null
+                                                if (ok && pendingActions.isNotEmpty()) pendingActions.removeAt(0)
                                                 accessibilityEnabled = AccessibilityBridge.isEnabled()
                                             }
                                         },
-                                        enabled = accessibilityEnabled,
+                                        enabled = accessibilityEnabled && action.kind in setOf("tap", "type") && action.mode == "drive",
                                         modifier = Modifier.weight(1f)
                                     ) { Text("Approve action") }
                                     OutlinedButton(
                                         onClick = {
-                                            connection.sendCommandResult(action.id, false, "user_declined")
-                                            pendingAction = null
-                                            actionStatus = "Action rejected by user."
+                                            val reason = when {
+                                                action.kind == "unsupported" -> "unsupported_android_command"
+                                                action.mode != "drive" -> "drive_mode_not_enabled"
+                                                else -> "user_declined"
+                                            }
+                                            connection.sendCommandResult(action.id, false, reason)
+                                            if (pendingActions.isNotEmpty()) pendingActions.removeAt(0)
+                                            actionStatus = "Action rejected or unsupported action skipped."
                                         },
                                         modifier = Modifier.weight(1f)
                                     ) { Text("Reject") }
@@ -333,6 +453,9 @@ private fun FreefallHome() {
                             }
                         }
                     } ?: Text("No pending action.", color = Color(0xFF8994A5), fontSize = 12.sp)
+                    if (pendingActions.size > 1) {
+                        Text("${pendingActions.size - 1} more action(s) waiting.", color = Color(0xFFADB6C5), fontSize = 11.sp)
+                    }
                     Spacer(Modifier.height(8.dp))
                     Text(actionStatus, color = Color(0xFFADB6C5), fontSize = 12.sp)
                 }
@@ -340,12 +463,12 @@ private fun FreefallHome() {
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 StatusPill("Protocol v1")
-                StatusPill("Dry-run only")
+                StatusPill(if (driveMode) "Drive with approval" else "Dry-run")
                 StatusPill("WSS")
             }
             Spacer(Modifier.height(12.dp))
             Text(
-                "The access token stays in memory only. This version tests the authenticated session handshake. It does not capture the screen or send computer-control commands.",
+                "The access token stays in memory only. Android screen frames use the Freefall v1 media format. Android currently supports only approved left-tap and focused-field text actions; other command types are rejected.",
                 color = Color(0xFF8994A5), fontSize = 12.sp, lineHeight = 18.sp
             )
             Spacer(Modifier.height(18.dp))
