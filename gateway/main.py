@@ -664,7 +664,11 @@ async def session(websocket: WebSocket):
                             raise RuntimeError(
                                 f"Freefall brain transport failed ({type(exc).__name__})"
                             ) from None
-                        raise RuntimeError("Freefall brain closed the session unexpectedly")
+                        raise RuntimeError(
+                            "Freefall brain closed the session unexpectedly "
+                            f"(close_code={getattr(brain, 'close_code', None)}, "
+                            f"close_reason={str(getattr(brain, 'close_reason', '') or '')[:160]})"
+                        )
                     if phone_task in done:
                         try:
                             phone_task.result()
@@ -679,7 +683,11 @@ async def session(websocket: WebSocket):
         pass
     except Exception as exc:
         error_type = type(exc).__name__
-        print(f"Freefall session failed: {error_type}", flush=True)
+        safe_detail = str(exc)
+        safe_detail = safe_detail.replace(os.environ.get("GEMINI_API_KEY", "__no_key__"), "[redacted]")
+        safe_detail = safe_detail.replace(os.environ.get("GOOGLE_API_KEY", "__no_key__"), "[redacted]")
+        safe_detail = safe_detail.replace(os.environ.get("FREEFALL_GATEWAY_TOKEN", "__no_token__"), "[redacted]")
+        print(f"Freefall session failed: {error_type}: {safe_detail[:240]}", flush=True)
         error_event = {
             "type": "error",
             "id": str(uuid.uuid4()),
