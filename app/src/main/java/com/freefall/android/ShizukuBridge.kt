@@ -29,7 +29,20 @@ object ShizukuBridge {
         if (x !in 0..10000 || y !in 0..10000) { callback(false, "Tap coordinates were rejected."); return }
         Thread {
             val result = runCatching {
-                val process = Shizuku.newProcess(arrayOf("input", "tap", x.toString(), y.toString()), null, null)
+                // Shizuku 13.1.x keeps newProcess private. Keep this
+                // reflection bridge narrowly limited to an already-approved tap.
+                val method = Shizuku::class.java.getDeclaredMethod(
+                    "newProcess",
+                    Array<String>::class.java,
+                    Array<String>::class.java,
+                    String::class.java
+                ).apply { isAccessible = true }
+                val process = method.invoke(
+                    null,
+                    arrayOf("input", "tap", x.toString(), y.toString()),
+                    null,
+                    null
+                ) as Process
                 val completed = process.waitFor(3, TimeUnit.SECONDS)
                 if (!completed) { process.destroy(); throw IllegalStateException("Shizuku tap timed out.") }
                 if (process.exitValue() == 0) "Approved tap completed through Shizuku." else throw IllegalStateException("Android shell rejected the tap.")
