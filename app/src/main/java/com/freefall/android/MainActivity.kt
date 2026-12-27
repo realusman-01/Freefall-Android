@@ -5,6 +5,8 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.content.pm.PackageManager
+import rikka.shizuku.Shizuku
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -57,6 +59,24 @@ private fun FreefallHome() {
     var showDriveConfirm by remember { mutableStateOf(false) }
     var captureActive by remember { mutableStateOf(false) }
     var captureStatus by remember { mutableStateOf("Screen sharing is off.") }
+    var shizukuStatus by remember { mutableStateOf(ShizukuBridge.status()) }
+    val shizukuPermissionListener = remember {
+        Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
+            if (requestCode == ShizukuBridge.REQUEST_CODE) {
+                shizukuStatus = if (grantResult == PackageManager.PERMISSION_GRANTED) {
+                    "Shizuku access granted. Only supported operations will use it."
+                } else {
+                    "Shizuku access was not granted."
+                }
+            }
+        }
+    }
+    DisposableEffect(Unit) {
+        Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)
+        onDispose {
+            Shizuku.removeRequestPermissionResultListener(shizukuPermissionListener)
+        }
+    }
     val chatLines = remember { mutableStateListOf<ChatLine>() }
     val context = LocalContext.current
     val pendingAction = pendingActions.firstOrNull()
@@ -140,6 +160,48 @@ private fun FreefallHome() {
                 color = Color(0xFFADB6C5), fontSize = 14.sp, lineHeight = 21.sp
             )
             Spacer(Modifier.height(22.dp))
+            Card(
+                Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF151922))
+            ) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("Shizuku system access", color = Color.White,
+                        fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Shizuku can provide ADB-level access for supported system operations. It cannot bypass Android screen-capture consent.",
+                        color = Color(0xFFADB6C5), fontSize = 12.sp, lineHeight = 18.sp
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(shizukuStatus, color = Color(0xFFB9C7D9), fontSize = 12.sp)
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                when {
+                                    !ShizukuBridge.isRunning() -> {
+                                        val launch = context.packageManager
+                                            .getLaunchIntentForPackage("moe.shizuku.privileged.api")
+                                        if (launch != null) context.startActivity(launch)
+                                        else shizukuStatus = "Install Shizuku and start its service first."
+                                    }
+                                    ShizukuBridge.hasPermission() -> {
+                                        shizukuStatus = "Shizuku access is already granted."
+                                    }
+                                    else -> ShizukuBridge.requestPermission()
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Connect Shizuku") }
+                        OutlinedButton(
+                            onClick = { shizukuStatus = ShizukuBridge.status() },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Refresh") }
+                    }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
             Card(
                 Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
