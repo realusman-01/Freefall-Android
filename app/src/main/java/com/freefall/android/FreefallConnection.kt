@@ -126,7 +126,7 @@ class FreefallConnection(
                 val modes = JSONArray().put("dry-run")
                 if (controlEnabled) modes.put("drive")
                 val data = JSONObject()
-                    .put("client", "Freefall-Android/0.4.7")
+                    .put("client", "Freefall-Android/0.4.8")
                     // Freefall's protocol only accepts macos/windows/linux. Android
                     // uses the Linux-style Ctrl modifier convention for planner output.
                     .put("platform", "linux")
