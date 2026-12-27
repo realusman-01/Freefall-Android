@@ -58,6 +58,7 @@ class GeminiLiveVoiceController(
     @Volatile private var echoCanceler: AcousticEchoCanceler? = null
     @Volatile private var noiseSuppressor: NoiseSuppressor? = null
     @Volatile private var gatewayFailure: String? = null
+    @Volatile private var firstSetupEventReported = false
 
     fun start(endpoint: String, deviceToken: String) {
         if (active.get()) return
@@ -75,6 +76,7 @@ class GeminiLiveVoiceController(
         setupTimeout?.let(mainHandler::removeCallbacks)
         setupTimeout = null
         gatewayFailure = null
+        firstSetupEventReported = false
         try {
             ContextCompat.startForegroundService(context, Intent(context, LiveVoiceForegroundService::class.java))
         } catch (error: Exception) {
@@ -95,7 +97,11 @@ class GeminiLiveVoiceController(
                 }
                 val timeout = Runnable {
                     if (active.get() && !setupCompleted) {
-                        val message = "Gemini Live setup timed out. The gateway connected, but Gemini did not confirm the voice session. Check the Live API response and model access."
+                        val message = if (firstSetupEventReported) {
+                            "Gemini Live replied but did not send setupComplete. Check the model setup response in gateway diagnostics."
+                        } else {
+                            "Gemini Live setup timed out without a provider response. Check the Live API handshake and gateway diagnostics."
+                        }
                         gatewayFailure = message
                         active.set(false)
                         stopAudio()
@@ -119,11 +125,12 @@ class GeminiLiveVoiceController(
                     JSONObject().put("functionDeclarations", JSONArray().put(functionSchema))
                 )
                 val setupConfig = JSONObject()
-                    .put("model", "models/gemini-4-live")
+                    .put("model", "models/gemini-live-1")
                     .put("inputAudioTranscription", JSONObject())
                     .put("outputAudioTranscription", JSONObject())
                     .put("generationConfig", JSONObject()
                         .put("responseModalities", JSONArray().put("AUDIO"))
+                        .put("thinkingConfig", JSONObject().put("thinkingLevel", "MINIMAL"))
                         .put("speechConfig", JSONObject()
                             .put("voiceConfig", JSONObject()
                                 .put("prebuiltVoiceConfig", JSONObject().put("voiceName", "Aoede")))))
@@ -154,6 +161,11 @@ class GeminiLiveVoiceController(
                         onStatus(message)
                         webSocket.close(1011, "Live gateway rejected setup")
                         return
+                    }
+                    if (!setupCompleted && !firstSetupEventReported) {
+                        firstSetupEventReported = true
+                        val keys = event.keys().asSequence().toList().sorted().joinToString(", ")
+                        onStatus("Gemini Live provider replied. Waiting for session setup confirmation (event: ${keys.ifBlank { "unknown" }}).")
                     }
                     val apiError = event.optJSONObject("error")
                     if (apiError != null) {
