@@ -8,11 +8,12 @@ to 127.0.0.1 and is stopped when its client disconnects.
 ## Required environment
 
 - `FREEFALL_GATEWAY_TOKEN`: private random owner key, at least 32 characters. Keep it only in Railway variables.
-- Android uses this key once at `POST /api/pair` to exchange it for a signed, device-scoped credential. The owner key is not stored by the Android app.
+- The owner key stays in Railway variables and is used only by the HTTPS owner portal at `/owner`. The Android app never requests, receives, or stores it.
+- Open `/owner`, enter the owner key once, and generate a five-minute, single-use pairing link. Tapping the link opens the Android app and pairs it automatically.
 - `FREEFALL_ALLOWED_PROVIDERS`: comma-separated exact `vendor:model` specs.
 - Provider key(s), for example `OPENROUTER_API_KEY`, `OPENAI_API_KEY`,
   `ANTHROPIC_API_KEY`, or `GEMINI_API_KEY`, as required by the chosen specs.
-- `FREEFALL_GATEWAY_DATA=/data`: persistent writable volume.
+- `FREEFALL_GATEWAY_DATA=/data`: persistent writable volume mounted at `/data`. The SQLite device registry and one-time pairing codes are stored here.
 - Optional: `FREEFALL_MAX_SESSIONS=3`, `FREEFALL_DECIDER=local`.
 
 Only provider API key and base URL variables for supported vendors are passed
@@ -38,12 +39,16 @@ Do not expose the upstream brain port. Configure the Android app with the public
 ## Routes
 
 - `GET /healthz`: unauthenticated liveness check.
-- `POST /api/pair`: owner-key-authenticated pairing. Accepts a device UUID and display name; returns a signed device token with a 90-day expiry.
-- `GET /api/providers`: Bearer-authenticated allowlist. Accepts the owner key or a valid signed device token.
+- `GET /owner`: HTTPS owner portal. It uses the owner key transiently to create a one-time pairing link.
+- `POST /api/pairing-codes`: owner-key-authenticated creation of a single-use pairing code that expires in five minutes.
+- `POST /api/pair`: consumes a one-time pairing code and returns a signed device token with a 90-day expiry.
+- `GET /api/devices`: owner-authenticated device registry.
+- `POST /api/devices/{device_id}/revoke`: owner-authenticated per-device revocation. Revoked tokens fail API and WebSocket authentication.
+- `GET /api/providers`: Bearer-authenticated allowlist. Accepts a valid signed device token or the owner key for owner diagnostics.
 - `WSS /v1/session?provider=vendor:model`: authenticated Freefall protocol v1
   proxy. Accepts the owner key or a valid signed device token. Provider must exactly match the server allowlist.
 
-Device tokens are HMAC-SHA256 signed with the owner key and expire after 90 days. Rotating `FREEFALL_GATEWAY_TOKEN` invalidates every previously issued device token. Unpairing in the Android app removes the credential from that phone; it does not remotely revoke a copied token. Per-device remote revocation needs a durable device registry, which is not configured on this Railway service yet.
+Device tokens are HMAC-SHA256 signed with the owner key and expire after 90 days. The SQLite device registry records each device and its revocation state. A persistent Railway volume must be mounted at `/data`; without it, the registry is lost on container replacement. Rotating `FREEFALL_GATEWAY_TOKEN` invalidates every previously issued device token. Unpairing locally removes the credential from that phone; use the owner portal/API to remotely revoke copied credentials.
 
 ## Limitations
 
