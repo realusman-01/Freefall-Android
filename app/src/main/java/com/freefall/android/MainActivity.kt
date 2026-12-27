@@ -59,7 +59,7 @@ private fun FreefallHome() {
     var accessibilityEnabled by remember { mutableStateOf(AccessibilityBridge.isEnabled()) }
     var actionStatus by remember { mutableStateOf("No device action is waiting for approval.") }
     var accessibilityTree by remember { mutableStateOf<List<String>>(emptyList()) }
-    var inspectorStatus by remember { mutableStateOf("Screen structure stays on this phone and is not uploaded.") }
+    var inspectorStatus by remember { mutableStateOf("Screen structure stays on this phone unless you explicitly share it with AI.") }
     var driveMode by remember { mutableStateOf(false) }
     var showDriveConfirm by remember { mutableStateOf(false) }
     var showStructureShareConfirm by remember { mutableStateOf(false) }
@@ -167,8 +167,8 @@ private fun FreefallHome() {
                     showStructureShareConfirm = false
                     val safeNodes = AccessibilityBridge.currentService()
                         ?.inspectVisibleWindow(includeText = false).orEmpty()
-                    val safeSummary = safeNodes.take(60).joinToString("\\n")
-                    val payload = "Screen structure (visible text and field values excluded):\\n" + safeSummary
+                    val safeSummary = safeNodes.take(60).joinToString("\n")
+                    val payload = "Screen structure (visible text and field values excluded):\n" + safeSummary
                     if (safeNodes.isEmpty()) {
                         inspectorStatus = "No screen structure is available. Inspect the current screen again."
                     } else if (connection.sendText(payload)) {
