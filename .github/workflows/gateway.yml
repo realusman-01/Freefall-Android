@@ -33,6 +33,9 @@ jobs:
             -e FREEFALL_ALLOWED_PROVIDERS=fake:demo \
             freefall-gateway:test
 
+      - name: Test Cloudflare D1 adapter
+        run: docker run --rm --entrypoint python freefall-gateway:test -m unittest discover -s /app/gateway -p 'test_*.py'
+
       - name: Check health, pairing, and device-scoped authentication
         run: |
           OWNER_KEY=ci-test-token-with-more-than-32-characters
