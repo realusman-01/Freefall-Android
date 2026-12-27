@@ -86,6 +86,7 @@ private fun FreefallHome(
     var providerMenuOpen by remember { mutableStateOf(false) }
     var providerStatus by remember { mutableStateOf("Load the models enabled by your gateway.") }
     var draft by remember { mutableStateOf("") }
+    var queuedTask by remember { mutableStateOf("") }
     var voiceListening by remember { mutableStateOf(false) }
     var voiceStatus by remember { mutableStateOf("Voice input is ready when Android speech recognition is available.") }
     var liveVoiceStatus by remember { mutableStateOf("Live Voice is off. Start a session when you are ready.") }
@@ -304,6 +305,22 @@ private fun FreefallHome(
     }
 
     connectionRef[0] = connection
+
+    LaunchedEffect(connectionState.connected) {
+        val task = queuedTask.trim()
+        if (connectionState.connected && task.isNotEmpty()) {
+            if (connection.sendText(task)) {
+                chatLines.add(ChatLine(task, true))
+                if (draft.trim() == task) draft = ""
+                queuedTask = ""
+                connectionState = connectionState.copy(status = "Queued task sent to Freefall.")
+            } else {
+                connectionState = connectionState.copy(
+                    status = "Connection became ready, but the queued task could not be sent. Tap Send task to retry."
+                )
+            }
+        }
+    }
 
     val liveVoiceController = remember(deviceToken) {
         GeminiLiveVoiceController(
@@ -819,29 +836,44 @@ private fun FreefallHome(
                             onClick = {
                                 val message = draft.trim()
                                 if (message.isNotEmpty()) {
-                                    if (!connectionState.connected) {
+                                    if (deviceToken.isBlank()) {
                                         connectionState = connectionState.copy(
-                                            status = if (deviceToken.isBlank()) {
-                                                "Pair this phone first, then connect securely."
-                                            } else if (selectedProvider.isBlank()) {
-                                                "Load and select an AI provider before sending a task."
-                                            } else {
-                                                "Connect securely first. Your task is saved in the text box."
-                                            }
+                                            status = "Pair this phone first before sending a task."
                                         )
-                                    } else if (connection.sendText(message)) {
-                                        chatLines.add(ChatLine(message, true))
-                                        draft = ""
-                                    } else {
+                                    } else if (selectedProvider.isBlank()) {
                                         connectionState = connectionState.copy(
-                                            status = "Task could not be sent. The gateway session may have disconnected. Reconnect and try again."
+                                            status = "Load and select an AI provider before sending a task."
+                                        )
+                                    } else if (connectionState.connected) {
+                                        if (connection.sendText(message)) {
+                                            chatLines.add(ChatLine(message, true))
+                                            draft = ""
+                                        } else {
+                                            connectionState = connectionState.copy(
+                                                status = "Task could not be sent. Reconnect and try again."
+                                            )
+                                        }
+                                    } else {
+                                        queuedTask = message
+                                        connectionState = connectionState.copy(
+                                            status = "Connecting securely. Your task will send automatically when connected."
+                                        )
+                                        val metrics = context.resources.displayMetrics
+                                        connection.connect(
+                                            BuildConfig.GATEWAY_WSS_URL,
+                                            deviceToken,
+                                            selectedProvider,
+                                            driveMode,
+                                            metrics.widthPixels,
+                                            metrics.heightPixels,
+                                            metrics.density
                                         )
                                     }
                                 }
                             },
                             modifier = Modifier.weight(1f),
-                            enabled = draft.isNotBlank()
-                        ) { Text("Send task") }
+                            enabled = draft.isNotBlank() && queuedTask.isBlank()
+                        ) { Text(if (queuedTask.isNotBlank()) "Connecting..." else "Send task") }
                     }
                     Spacer(Modifier.height(8.dp))
                     OutlinedButton(
