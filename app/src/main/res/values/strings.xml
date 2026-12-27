@@ -1,0 +1,3 @@
+<resources>
+    <string name="accessibility_service_description">Allows Freefall to perform only the screen actions you explicitly approve in the app.</string>
+</resources>
