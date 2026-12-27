@@ -310,6 +310,10 @@ private fun FreefallHome() {
                                         onClick = {
                                             AccessibilityBridge.approve(action) { ok, message ->
                                                 actionStatus = message
+                                                connection.sendCommandResult(
+                                                    action.id, ok,
+                                                    if (ok) null else "android_action_failed"
+                                                )
                                                 if (ok) pendingAction = null
                                                 accessibilityEnabled = AccessibilityBridge.isEnabled()
                                             }
@@ -319,6 +323,7 @@ private fun FreefallHome() {
                                     ) { Text("Approve action") }
                                     OutlinedButton(
                                         onClick = {
+                                            connection.sendCommandResult(action.id, false, "user_declined")
                                             pendingAction = null
                                             actionStatus = "Action rejected by user."
                                         },
