@@ -26,7 +26,8 @@ data class ConnectionState(
  * own remote WebSocket listener is not authenticated and must stay private.
  */
 class FreefallConnection(
-    private val onState: (ConnectionState) -> Unit
+    private val onState: (ConnectionState) -> Unit,
+    private val onAssistantText: (String) -> Unit
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val client = OkHttpClient.Builder()
@@ -108,6 +109,12 @@ class FreefallConnection(
                     val data = event.optJSONObject("data") ?: JSONObject()
 
                     when (type) {
+                        "say" -> {
+                            val reply = data.optString("text").trim()
+                            if (reply.isNotEmpty()) {
+                                mainHandler.post { onAssistantText(reply) }
+                            }
+                        }
                         "session.created" -> {
                             val brain = data.optString("brain")
                             val provider = data.optString("provider")
@@ -160,6 +167,18 @@ class FreefallConnection(
                 publish(ConnectionState(status = detail))
             }
         })
+    }
+
+    fun sendText(text: String): Boolean {
+        val clean = text.trim()
+        if (clean.isEmpty() || !latest.connected) return false
+        val activeSocket = socket ?: return false
+        val envelope = JSONObject()
+            .put("type", "input.text.append")
+            .put("id", UUID.randomUUID().toString())
+            .put("ts", System.currentTimeMillis() / 1000.0)
+            .put("data", JSONObject().put("text", clean))
+        return activeSocket.send(envelope.toString())
     }
 
     fun disconnect(updateUi: Boolean = true) {
