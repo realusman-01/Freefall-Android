@@ -652,8 +652,26 @@ async def session(websocket: WebSocket):
                 async def brain_to_phone():
                     async for message in brain:
                         if isinstance(message, str):
+                            # Log protocol metadata only. Never log user text, images,
+                            # credentials, or screen contents.
+                            try:
+                                outgoing = json.loads(message)
+                                event_type = str(outgoing.get("type", "unknown"))[:48]
+                                event_data = outgoing.get("data") or {}
+                                detail = ""
+                                if event_type == "computer.commands":
+                                    cmds = event_data.get("cmds") or []
+                                    detail = f" commands={len(cmds)}"
+                                elif event_type == "error":
+                                    detail = f" code={str(event_data.get('code', ''))[:48]}"
+                                elif event_type == "task.updated":
+                                    detail = f" state={str(event_data.get('state', ''))[:24]}"
+                                print(f"Freefall->Android event={event_type}{detail}", flush=True)
+                            except Exception:
+                                print("Freefall->Android event=unparsed_text", flush=True)
                             await websocket.send_text(message)
                         else:
+                            print(f"Freefall->Android event=binary bytes={len(message)}", flush=True)
                             await websocket.send_bytes(message)
 
                 phone_disconnected = asyncio.Event()
@@ -663,11 +681,30 @@ async def session(websocket: WebSocket):
                         event = await websocket.receive()
                         if event["type"] == "websocket.disconnect":
                             phone_disconnected.set()
+                            print("Android->Freefall event=disconnect", flush=True)
                             return
                         if event.get("text") is not None:
-                            await brain.send(event["text"])
+                            raw = event["text"]
+                            try:
+                                incoming = json.loads(raw)
+                                event_type = str(incoming.get("type", "unknown"))[:48]
+                                event_data = incoming.get("data") or {}
+                                detail = ""
+                                if event_type == "input.text.append":
+                                    detail = f" text_chars={len(str(event_data.get('text', '')))}"
+                                elif event_type == "computer.command.results":
+                                    results = event_data.get("results") or []
+                                    detail = f" results={len(results)}"
+                                elif event_type == "media.frame.meta":
+                                    detail = f" frame_seq={event_data.get('seq', 'unknown')}"
+                                print(f"Android->Freefall event={event_type}{detail}", flush=True)
+                            except Exception:
+                                print("Android->Freefall event=unparsed_text", flush=True)
+                            await brain.send(raw)
                         elif event.get("bytes") is not None:
-                            await brain.send(event["bytes"])
+                            raw_bytes = event["bytes"]
+                            print(f"Android->Freefall event=binary bytes={len(raw_bytes)}", flush=True)
+                            await brain.send(raw_bytes)
 
                 phone_task = asyncio.create_task(phone_to_brain())
                 brain_task = asyncio.create_task(brain_to_phone())
