@@ -156,10 +156,10 @@ private fun FreefallHome(
     val chatLines = remember { mutableStateListOf<ChatLine>() }
     val pendingAction = pendingActions.firstOrNull()
     val setupSteps = listOf(
-        "Pair this phone" to deviceToken.isNotBlank(),
-        "Enable Accessibility" to accessibilityEnabled,
-        "Connect AI gateway" to connectionState.connected,
-        "Start screen sharing" to captureActive
+        "1. Pair this phone" to deviceToken.isNotBlank(),
+        "2. Enable Accessibility" to accessibilityEnabled,
+        "3. Start screen sharing" to captureActive,
+        "4. Connect AI gateway" to connectionState.connected
     )
     val setupReadyCount = setupSteps.count { it.second }
     val projectionManager = remember(context) {
@@ -517,7 +517,7 @@ private fun FreefallHome(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
                     ) {
-                        Text("Quick setup", color = Color.White, fontSize = 17.sp,
+                        Text("Setup permissions and connection", color = Color.White, fontSize = 17.sp,
                             fontWeight = FontWeight.SemiBold)
                         Text("$setupReadyCount/4 ready", color = Color(0xFFB9D4FF), fontSize = 12.sp)
                     }
@@ -584,6 +584,103 @@ private fun FreefallHome(
                 }
             }
             Spacer(Modifier.height(16.dp))
+            Card(
+                Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF151922))
+            ) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("Permission 2: Android accessibility control", color = Color.White,
+                        fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Freefall never executes a received action automatically. Review each supported tap or text entry below and approve it yourself. Password fields are blocked.",
+                        color = Color(0xFFADB6C5), fontSize = 12.sp, lineHeight = 18.sp
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        if (accessibilityEnabled) "Accessibility service: enabled" else "Accessibility service: not enabled",
+                        color = if (accessibilityEnabled) Color(0xFF9AD7A5) else Color(0xFFFFC27A),
+                        fontSize = 13.sp
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Open Android Settings") }
+                        OutlinedButton(
+                            onClick = { accessibilityEnabled = AccessibilityBridge.isEnabled() },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Refresh") }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedButton(onClick = {
+                        accessibilityEnabled = AccessibilityBridge.isEnabled()
+                        accessibilityTree = AccessibilityBridge.currentService()?.inspectVisibleWindow().orEmpty()
+                        inspectorStatus = if (accessibilityTree.isEmpty()) "Enable Accessibility and open an app screen first." else "Showing " + accessibilityTree.size + " visible UI node(s). Password values are hidden."
+                    }, enabled = accessibilityEnabled, modifier = Modifier.fillMaxWidth()) { Text("Inspect current screen") }
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedButton(
+                        onClick = { showStructureShareConfirm = true },
+                        enabled = connectionState.connected && accessibilityEnabled && accessibilityTree.isNotEmpty(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Share structure with AI") }
+                    Text(inspectorStatus, color = Color(0xFFADB6C5), fontSize = 11.sp)
+                    if (accessibilityTree.isNotEmpty()) {
+                        Surface(color = Color(0xFF10151D), shape = RoundedCornerShape(12.dp)) {
+                            Column(Modifier.fillMaxWidth().padding(10.dp)) {
+                                accessibilityTree.forEach { node -> Text(node, color = Color(0xFFCAD5E4), fontSize = 10.sp, lineHeight = 14.sp) }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    pendingAction?.let { action ->
+                        Surface(
+                            color = Color(0xFF202B3B),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Column(Modifier.padding(12.dp)) {
+                                Text("Action needs your approval", color = Color(0xFFFFD28A),
+                                    fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                Spacer(Modifier.height(6.dp))
+                                Text(action.reviewText(), color = Color.White, fontSize = 13.sp)
+                                Spacer(Modifier.height(10.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = { approveAction(action) },
+                                        enabled = action.mode == "drive" && (
+                                            action.kind in setOf("open_app", "open_app_name") ||
+                                            (accessibilityEnabled && action.kind == "click_text") ||
+                                            (accessibilityEnabled && captureActive && action.kind in setOf("tap", "type") && action.frameSeq >= 0)
+                                        ),
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text("Approve action") }
+                                    OutlinedButton(
+                                        onClick = {
+                                            val reason = when {
+                                                action.kind == "unsupported" -> "unsupported_android_command"
+                                                action.mode != "drive" -> "drive_mode_not_enabled"
+                                                else -> "user_declined"
+                                            }
+                                            rejectAction(action, reason)
+                                            actionStatus = "Action rejected or unsupported action skipped."
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text("Reject") }
+                                }
+                            }
+                        }
+                    } ?: Text("No pending action.", color = Color(0xFF8994A5), fontSize = 12.sp)
+                    if (pendingActions.size > 1) {
+                        Text("${pendingActions.size - 1} more action(s) waiting.", color = Color(0xFFADB6C5), fontSize = 11.sp)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(actionStatus, color = Color(0xFFADB6C5), fontSize = 12.sp)
+                }
+            }
+
             Card(
                 Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
@@ -925,102 +1022,6 @@ private fun FreefallHome(
                 }
             }
             Spacer(Modifier.height(16.dp))
-            Card(
-                Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF151922))
-            ) {
-                Column(Modifier.padding(16.dp)) {
-                    Text("Android accessibility control", color = Color.White,
-                        fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        "Freefall never executes a received action automatically. Review each supported tap or text entry below and approve it yourself. Password fields are blocked.",
-                        color = Color(0xFFADB6C5), fontSize = 12.sp, lineHeight = 18.sp
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        if (accessibilityEnabled) "Accessibility service: enabled" else "Accessibility service: not enabled",
-                        color = if (accessibilityEnabled) Color(0xFF9AD7A5) else Color(0xFFFFC27A),
-                        fontSize = 13.sp
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = {
-                                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                            },
-                            modifier = Modifier.weight(1f)
-                        ) { Text("Open Android Settings") }
-                        OutlinedButton(
-                            onClick = { accessibilityEnabled = AccessibilityBridge.isEnabled() },
-                            modifier = Modifier.weight(1f)
-                        ) { Text("Refresh") }
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedButton(onClick = {
-                        accessibilityEnabled = AccessibilityBridge.isEnabled()
-                        accessibilityTree = AccessibilityBridge.currentService()?.inspectVisibleWindow().orEmpty()
-                        inspectorStatus = if (accessibilityTree.isEmpty()) "Enable Accessibility and open an app screen first." else "Showing " + accessibilityTree.size + " visible UI node(s). Password values are hidden."
-                    }, enabled = accessibilityEnabled, modifier = Modifier.fillMaxWidth()) { Text("Inspect current screen") }
-                    Spacer(Modifier.height(6.dp))
-                    OutlinedButton(
-                        onClick = { showStructureShareConfirm = true },
-                        enabled = connectionState.connected && accessibilityEnabled && accessibilityTree.isNotEmpty(),
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text("Share structure with AI") }
-                    Text(inspectorStatus, color = Color(0xFFADB6C5), fontSize = 11.sp)
-                    if (accessibilityTree.isNotEmpty()) {
-                        Surface(color = Color(0xFF10151D), shape = RoundedCornerShape(12.dp)) {
-                            Column(Modifier.fillMaxWidth().padding(10.dp)) {
-                                accessibilityTree.forEach { node -> Text(node, color = Color(0xFFCAD5E4), fontSize = 10.sp, lineHeight = 14.sp) }
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    pendingAction?.let { action ->
-                        Surface(
-                            color = Color(0xFF202B3B),
-                            shape = RoundedCornerShape(14.dp)
-                        ) {
-                            Column(Modifier.padding(12.dp)) {
-                                Text("Action needs your approval", color = Color(0xFFFFD28A),
-                                    fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                                Spacer(Modifier.height(6.dp))
-                                Text(action.reviewText(), color = Color.White, fontSize = 13.sp)
-                                Spacer(Modifier.height(10.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Button(
-                                        onClick = { approveAction(action) },
-                                        enabled = action.mode == "drive" && (
-                                            action.kind in setOf("open_app", "open_app_name") ||
-                                            (accessibilityEnabled && action.kind == "click_text") ||
-                                            (accessibilityEnabled && captureActive && action.kind in setOf("tap", "type") && action.frameSeq >= 0)
-                                        ),
-                                        modifier = Modifier.weight(1f)
-                                    ) { Text("Approve action") }
-                                    OutlinedButton(
-                                        onClick = {
-                                            val reason = when {
-                                                action.kind == "unsupported" -> "unsupported_android_command"
-                                                action.mode != "drive" -> "drive_mode_not_enabled"
-                                                else -> "user_declined"
-                                            }
-                                            rejectAction(action, reason)
-                                            actionStatus = "Action rejected or unsupported action skipped."
-                                        },
-                                        modifier = Modifier.weight(1f)
-                                    ) { Text("Reject") }
-                                }
-                            }
-                        }
-                    } ?: Text("No pending action.", color = Color(0xFF8994A5), fontSize = 12.sp)
-                    if (pendingActions.size > 1) {
-                        Text("${pendingActions.size - 1} more action(s) waiting.", color = Color(0xFFADB6C5), fontSize = 11.sp)
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Text(actionStatus, color = Color(0xFFADB6C5), fontSize = 12.sp)
-                }
-            }
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 StatusPill("Protocol v1")
