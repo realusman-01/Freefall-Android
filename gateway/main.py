@@ -807,16 +807,29 @@ async def live_session(websocket: WebSocket):
                 upstream_url,
                 max_size=8 << 20,
                 ping_interval=20,
-                open_timeout=20,
+                open_timeout=30,
                 close_timeout=5,
             ) as live:
+                print("Gemini Live upstream WebSocket connected", flush=True)
                 async def phone_to_gemini():
                     while True:
                         event = await websocket.receive()
                         if event["type"] == "websocket.disconnect":
                             return
                         if event.get("text") is not None:
-                            await live.send(event["text"])
+                            raw_text = event["text"]
+                            try:
+                                outgoing = json.loads(raw_text)
+                                if "setup" in outgoing:
+                                    print("Android->Gemini Live event=setup", flush=True)
+                                elif "realtimeInput" in outgoing:
+                                    audio = (outgoing.get("realtimeInput") or {}).get("audio") or {}
+                                    print(f"Android->Gemini Live event=audio chars={len(str(audio.get('data', '')))}", flush=True)
+                                elif "toolResponse" in outgoing:
+                                    print("Android->Gemini Live event=toolResponse", flush=True)
+                            except (ValueError, TypeError):
+                                print("Android->Gemini Live event=unparsed", flush=True)
+                            await live.send(raw_text)
                         elif event.get("bytes") is not None:
                             await live.send(event["bytes"])
 
@@ -826,9 +839,23 @@ async def live_session(websocket: WebSocket):
                         async for message in live:
                             if isinstance(message, str):
                                 try:
-                                    setup_complete = setup_complete or "setupComplete" in json.loads(message)
+                                    payload = json.loads(message)
+                                    if "setupComplete" in payload:
+                                        setup_complete = True
+                                        print("Gemini->Android event=setupComplete", flush=True)
+                                    elif "error" in payload:
+                                        error = payload.get("error") or {}
+                                        print(f"Gemini->Android event=error code={str(error.get('code', 'unknown'))[:48]}", flush=True)
+                                    elif "toolCall" in payload:
+                                        calls = (payload.get("toolCall") or {}).get("functionCalls") or []
+                                        print(f"Gemini->Android event=toolCall count={len(calls)}", flush=True)
+                                    elif "serverContent" in payload:
+                                        content = payload.get("serverContent") or {}
+                                        parts = (content.get("modelTurn") or {}).get("parts") or []
+                                        audio_parts = sum(1 for part in parts if isinstance(part, dict) and "inlineData" in part)
+                                        print(f"Gemini->Android event=serverContent audio_parts={audio_parts} turn_complete={bool(content.get('turnComplete'))}", flush=True)
                                 except (ValueError, TypeError):
-                                    pass
+                                    print("Gemini->Android event=unparsed", flush=True)
                                 await websocket.send_text(message)
                             else:
                                 await websocket.send_bytes(message)

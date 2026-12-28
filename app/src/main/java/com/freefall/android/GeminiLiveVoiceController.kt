@@ -111,7 +111,7 @@ class GeminiLiveVoiceController(
                     }
                 }
                 setupTimeout = timeout
-                mainHandler.postDelayed(timeout, 20_000L)
+                mainHandler.postDelayed(timeout, 45_000L)
                 val functionSchema = JSONObject()
                     .put("name", "delegate_device_task")
                     .put("description", "Delegate an Android phone task to Freefall's device-control agent. Use for app navigation, opening apps, searching chats, typing and multi-step tasks. Never claim completion until the device agent reports it. Device actions require user approval and messages require explicit confirmation before sending.")

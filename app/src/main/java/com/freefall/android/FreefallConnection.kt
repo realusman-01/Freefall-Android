@@ -170,7 +170,7 @@ class FreefallConnection(
                                 val command = commands.optJSONObject(index) ?: continue
                                 val cmdId = command.optString("cmd_id")
                                 val line = command.optString("line").trim()
-                                val commandMode = command.optString("mode", "dry-run")
+                                val commandMode = command.optString("mode").takeIf { it.isNotBlank() } ?: if (controlEnabled) "drive" else "dry-run"
                                 val sourceFrame = command.optInt("frame_seq", data.optInt("frame_seq", -1))
                                 val click = Regex(
                                     "^click\\s+(-?\\d+(?:\\.\\d+)?)\\s+(-?\\d+(?:\\.\\d+)?)(?:\\s+(left|right|middle))?$",
