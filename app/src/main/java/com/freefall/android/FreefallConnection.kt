@@ -139,7 +139,7 @@ class FreefallConnection(
                     .put("capture", "screen")
                     .put("displays", displays)
                     .put("drive_consent", controlEnabled)
-                    .put("capabilities", JSONArray().put("tap").put("type").put("open_app").put("click_text"))
+                    .put("capabilities", JSONArray().put("tap").put("type").put("open_app").put("click_text").put("scroll").put("back"))
                     .put("confirmations", true)
                     .put("app_notes", false)
 
@@ -171,6 +171,8 @@ class FreefallConnection(
                                 val cmdId = command.optString("cmd_id")
                                 val line = command.optString("line").trim()
                                 val commandMode = command.optString("mode").takeIf { it.isNotBlank() } ?: if (controlEnabled) "drive" else "dry-run"
+                                val isBack = line.equals("back", true) || line.equals("press_back", true)
+                                val isScroll = line.equals("scroll up", true) || line.equals("scroll down", true)
                                 val sourceFrame = command.optInt("frame_seq", data.optInt("frame_seq", -1))
                                 val click = Regex(
                                     "^click\\s+(-?\\d+(?:\\.\\d+)?)\\s+(-?\\d+(?:\\.\\d+)?)(?:\\s+(left|right|middle))?$",
@@ -185,6 +187,8 @@ class FreefallConnection(
                                     setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
                                 ).matchEntire(line)
                                 val pending = when {
+                                    isBack -> PendingDeviceAction(id = cmdId, kind = "back", mode = commandMode, rawLine = line, frameSeq = sourceFrame)
+                                    isScroll -> PendingDeviceAction(id = cmdId, kind = "scroll", mode = commandMode, rawLine = line, frameSeq = sourceFrame)
                                     clickText != null -> PendingDeviceAction(
                                         id = cmdId, kind = "click_text", mode = commandMode,
                                         text = unescapeCommandText(clickText.groupValues[1]), rawLine = line

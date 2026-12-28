@@ -34,6 +34,8 @@ data class PendingDeviceAction(
         "open_app" -> "Open installed app: $packageName (mode: $mode)"
         "open_app_name" -> "Open installed app named: $appLabel (mode: $mode)"
         "click_text" -> "Tap the unique visible control or row labelled: $text (mode: $mode)"
+        "back" -> "Press Android Back (mode: $mode)"
+        "scroll" -> "Scroll action: $rawLine (mode: $mode)"
         else -> "Not supported by the Android client: $rawLine"
     }
 }
@@ -160,7 +162,7 @@ class FreefallAccessibilityService : AccessibilityService() {
         val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val approve = Button(this).apply {
             text = "Approve"
-            isEnabled = action.mode == "drive" && action.kind in setOf("tap", "type", "open_app", "open_app_name", "click_text")
+            isEnabled = action.mode == "drive" && action.kind in setOf("tap", "type", "open_app", "open_app_name", "click_text", "back", "scroll")
             setOnClickListener {
                 removeCurrentApprovalOverlay()
                 request.onApprove()
@@ -313,6 +315,33 @@ class FreefallAccessibilityService : AccessibilityService() {
                     }
                 }, null)
                 if (!accepted) callback(false, "Android did not accept the tap gesture.")
+            }
+            "back" -> {
+                val performed = performGlobalAction(GLOBAL_ACTION_BACK)
+                callback(performed, if (performed) "Approved Android Back action completed." else "Android could not perform Back.")
+            }
+            "scroll" -> {
+                val root = rootInActiveWindow
+                if (root == null) {
+                    callback(false, "Scroll failed: no active app window is available.")
+                    return
+                }
+                var scrollable: AccessibilityNodeInfo? = null
+                fun findScrollable(node: AccessibilityNodeInfo?) {
+                    if (node == null || scrollable != null) return
+                    if (node.isVisibleToUser && node.isScrollable) { scrollable = node; return }
+                    for (index in 0 until node.childCount) findScrollable(node.getChild(index))
+                }
+                findScrollable(root)
+                val target = scrollable
+                if (target == null) {
+                    callback(false, "Scroll failed: no visible scrollable area was found.")
+                } else {
+                    val forward = action.rawLine.trim().endsWith("down", ignoreCase = true)
+                    val operation = if (forward) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+                    val moved = target.performAction(operation)
+                    callback(moved, if (moved) "Approved scroll completed." else "Android did not accept the scroll action.")
+                }
             }
             "type" -> {
                 val root = rootInActiveWindow

@@ -211,6 +211,14 @@ private fun FreefallHome(
                     finishAction(action, ok, message, "android_label_tap_failed")
                 }
             }
+        } else if (action.kind == "back" || action.kind == "scroll") {
+            if (!accessibilityEnabled) {
+                finishAction(action, false, "Enable Freefall Accessibility before navigation actions.", "accessibility_service_disabled")
+            } else {
+                AccessibilityBridge.approve(action) { ok, message ->
+                    finishAction(action, ok, message, "android_navigation_failed")
+                }
+            }
         } else if (!captureActive || connectionRef[0]?.isFrameRecent(action.frameSeq) != true) {
             finishAction(action, false, "Action rejected because its screen frame is no longer current.", "stale_frame")
         } else {
@@ -652,7 +660,7 @@ private fun FreefallHome(
                                         onClick = { approveAction(action) },
                                         enabled = action.mode == "drive" && (
                                             action.kind in setOf("open_app", "open_app_name") ||
-                                            (accessibilityEnabled && action.kind == "click_text") ||
+                                            (accessibilityEnabled && action.kind in setOf("click_text", "back", "scroll")) ||
                                             (accessibilityEnabled && captureActive && action.kind in setOf("tap", "type") && action.frameSeq >= 0)
                                         ),
                                         modifier = Modifier.weight(1f)
