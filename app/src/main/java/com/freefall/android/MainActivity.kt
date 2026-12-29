@@ -292,8 +292,9 @@ private fun FreefallHome(
             speechOutputReady = false
         }
     }
-    val connection = remember {
+    val connection = remember(context) {
         FreefallConnection(
+            context = context,
             onState = { newState -> connectionState = newState },
             onAssistantText = { reply ->
                 chatLines.add(ChatLine(reply, false))
