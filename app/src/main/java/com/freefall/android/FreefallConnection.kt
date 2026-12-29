@@ -94,8 +94,8 @@ class FreefallConnection(
         val expected = confirmedExternalActionKind ?: return false
         val label = action.text.trim()
         val matches = when (expected) {
-            "call" -> Regex("^(?:(?:voice|audio|video)\\s+)?call$", RegexOption.IGNORE_CASE).matches(label)
-            "message" -> Regex("^(?:send|send message)$", RegexOption.IGNORE_CASE).matches(label)
+            "call" -> Regex("^(?:(?:voice|audio|video)\\s+)?call(?:\\s+now)?$", RegexOption.IGNORE_CASE).matches(label)
+            "message" -> Regex("^(?:send|send message|send now)$", RegexOption.IGNORE_CASE).matches(label)
             else -> false
         }
         if (matches) confirmedExternalActionKind = null
@@ -429,7 +429,7 @@ class FreefallConnection(
     fun sendText(text: String, userConfirmed: Boolean = false): Boolean {
         val clean = text.trim()
         if (clean.isEmpty() || !latest.connected) return false
-        val yes = Regex("^(?:yes|yeah|yep|yup|haan|han|جی|ہاں)(?:\\s+(?:please|do it|go ahead))?[.! ]*$", RegexOption.IGNORE_CASE).matches(clean)
+        val yes = Regex("^(?:yes|yeah|yep|yup|haan|han|ji|jee|جی|ہاں)(?:[, ]+)?(?:please|do it|go ahead|kar do|kardo|karo|laga do|bhej do|send kar do|call kar do)?[.! ]*$", RegexOption.IGNORE_CASE).matches(clean)
         val no = Regex("^(?:no|nope|nah|nahi|nahin|نہیں)[.! ]*$", RegexOption.IGNORE_CASE).matches(clean)
         if (no) awaitingExternalActionKind = null
         val inferredConfirmedKind = if (yes) awaitingExternalActionKind else null
