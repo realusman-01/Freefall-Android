@@ -513,16 +513,15 @@ private fun FreefallHome(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(22.dp),
             verticalArrangement = Arrangement.Top
         ) {
-            Text("FREEFALL", color = Color(0xFF8AB4F8), fontSize = 13.sp,
-                fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
-            Spacer(Modifier.height(10.dp))
-            Text("Voice-first Android assistant", color = Color.White, fontSize = 27.sp,
-                fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(8.dp))
-            Text(
-                "Connect through an authenticated gateway. Model-provider credentials stay on the backend.",
-                color = Color(0xFFADB6C5), fontSize = 14.sp, lineHeight = 21.sp
+            JarvisDashboard(
+                connected = connectionState.connected,
+                driveEnabled = driveMode,
+                liveActive = liveVoiceController.isActive(),
+                readyCount = setupReadyCount,
+                pendingCount = pendingActions.size,
+                modelName = selectedProvider
             )
+            Spacer(Modifier.height(18.dp))
             Card(
                 Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
