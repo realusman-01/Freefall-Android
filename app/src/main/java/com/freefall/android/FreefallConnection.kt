@@ -83,8 +83,8 @@ class FreefallConnection(
             Regex("\\b(confirm|are you sure|would you like|do you want|shall i|should i)\\b", RegexOption.IGNORE_CASE).containsMatchIn(reply)
         if (!asksForConfirmation) return
         awaitingExternalActionKind = when {
-            Regex("\\b(call|dial)\\b", RegexOption.IGNORE_CASE).containsMatchIn(reply) -> "call"
-            Regex("\\b(send|message|text|reply)\\b", RegexOption.IGNORE_CASE).containsMatchIn(reply) -> "message"
+            Regex("\\b(call|dial)\\b|کال", RegexOption.IGNORE_CASE).containsMatchIn(reply) -> "call"
+            Regex("\\b(send|message|text|reply)\\b|میسج|پیغام|بھیج", RegexOption.IGNORE_CASE).containsMatchIn(reply) -> "message"
             else -> awaitingExternalActionKind
         }
     }
@@ -429,15 +429,15 @@ class FreefallConnection(
     fun sendText(text: String, userConfirmed: Boolean = false): Boolean {
         val clean = text.trim()
         if (clean.isEmpty() || !latest.connected) return false
-        val yes = Regex("^(?:yes|yeah|yep|yup|haan|han|ji|jee|جی|ہاں)(?:[, ]+)?(?:please|do it|go ahead|kar do|kardo|karo|laga do|call laga do|bhej do|message bhej do|send kar do|call kar do|send it)?[.! ]*$", RegexOption.IGNORE_CASE).matches(clean)
+        val yes = Regex("^(?:yes|yeah|yep|yup|haan|han|ji|jee|جی|ہاں)(?:[, ]+)?(?:please|do it|go ahead|.*(?:kar do|kardo|karo|laga do|bhej do|send it|call it|کال لگا دیں|کال کر دو|بھیج دیں|بھیج دو|میسج بھیج دیں))?[.! ]*$", RegexOption.IGNORE_CASE).matches(clean)
         val no = Regex("^(?:no|nope|nah|nahi|nahin|نہیں)[.! ]*$", RegexOption.IGNORE_CASE).matches(clean)
         val inferredConfirmedKind = if (yes) awaitingExternalActionKind else null
         if (yes || no || userConfirmed || awaitingExternalActionKind != null) awaitingExternalActionKind = null
         val confirmedByUser = userConfirmed || inferredConfirmedKind != null
         confirmedExternalActionKind = if (confirmedByUser) {
             inferredConfirmedKind ?: when {
-                Regex("\\b(call|dial)\\b", RegexOption.IGNORE_CASE).containsMatchIn(clean) -> "call"
-                Regex("\\b(send|message|text|reply)\\b", RegexOption.IGNORE_CASE).containsMatchIn(clean) -> "message"
+                Regex("\\b(call|dial)\\b|کال", RegexOption.IGNORE_CASE).containsMatchIn(clean) -> "call"
+                Regex("\\b(send|message|text|reply)\\b|میسج|پیغام|بھیج", RegexOption.IGNORE_CASE).containsMatchIn(clean) -> "message"
                 else -> null
             }
         } else null
