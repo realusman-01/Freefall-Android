@@ -507,7 +507,7 @@ private fun FreefallHome(
         AlertDialog(
             onDismissRequest = { showDriveConfirm = false },
             title = { Text("Enable Drive mode?") },
-            text = { Text("Freefall may request screen actions. Nothing will happen automatically: each supported tap or text entry must be approved in this app. You can disconnect or stop screen sharing at any time.") },
+            text = { Text("Drive mode lets Freefall navigate apps and interact with the screen. Opening an installed app is automatic. Screen taps, text entry and other sensitive operations still require your approval. You can disconnect or stop screen sharing at any time.") },
             confirmButton = {
                 TextButton(onClick = {
                     driveMode = true
@@ -537,7 +537,8 @@ private fun FreefallHome(
             Card(
                 Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF151922))
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF111E2B)),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF29485E))
             ) {
                 Column(Modifier.padding(16.dp)) {
                     Row(
@@ -573,7 +574,8 @@ private fun FreefallHome(
             Card(
                 Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF151922))
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF111E2B)),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF29485E))
             ) {
                 Column(Modifier.padding(16.dp)) {
                     Text("Shizuku system access", color = Color.White,
@@ -615,14 +617,15 @@ private fun FreefallHome(
             Card(
                 Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF151922))
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF111E2B)),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF29485E))
             ) {
                 Column(Modifier.padding(16.dp)) {
                     Text("Permission 2: Android accessibility control", color = Color.White,
                         fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "Freefall never executes a received action automatically. Review each supported tap or text entry below and approve it yourself. Password fields are blocked.",
+                        "Installed apps can be opened without an approval prompt. Freefall asks before screen taps, text entry and other sensitive operations. Password fields are blocked.",
                         color = Color(0xFFADB6C5), fontSize = 12.sp, lineHeight = 18.sp
                     )
                     Spacer(Modifier.height(10.dp))
