@@ -61,6 +61,13 @@ object AccessibilityBridge {
             callback(false, "App launch rejected: invalid package name.")
             return
         }
+        val appLabel = runCatching {
+            context.packageManager.getApplicationLabel(context.packageManager.getApplicationInfo(packageName, 0)).toString()
+        }.getOrDefault(packageName)
+        if (OpenUltronPilotRules.blocked(packageName, appLabel)) {
+            callback(false, "This protected app is outside Freefall's control.")
+            return
+        }
         val launchIntent = context.packageManager.getLaunchIntentForPackage(packageName)
         if (launchIntent == null) {
             callback(false, "App is not installed or has no launch screen: $packageName")
