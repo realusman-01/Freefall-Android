@@ -260,8 +260,8 @@ class FreefallAccessibilityService : AccessibilityService() {
     }
 
     internal fun clickVisibleText(text: String, callback: (Boolean, String) -> Unit) {
-        val target = text.trim().take(100)
-        if (target.isBlank() || target.any { it.isISOControl() }) {
+        val targetLabel = text.trim().take(100)
+        if (targetLabel.isBlank() || targetLabel.any { it.isISOControl() }) {
             callback(false, "Label tap rejected: invalid visible label.")
             return
         }
@@ -278,28 +278,78 @@ class FreefallAccessibilityService : AccessibilityService() {
             callback(false, "This protected app is outside Freefall's control.")
             return
         }
-        val nodes = root.findAccessibilityNodeInfosByText(target) ?: emptyList()
-        val candidates = nodes.mapNotNull { node ->
-            val exact = node.text?.toString()?.trim()?.equals(target, ignoreCase = true) == true ||
-                node.contentDescription?.toString()?.trim()?.equals(target, ignoreCase = true) == true
-            if (!exact) return@mapNotNull null
-            var clickable: AccessibilityNodeInfo? = node
-            while (clickable != null && !clickable.isClickable) clickable = clickable.parent
-            clickable
-        }.distinctBy { node ->
+
+        // Adapted from OpenUltron PilotService.readOnce()/walk(): inspect the actual
+        // visible accessibility tree instead of relying only on Android's text search.
+        val matches = ArrayList<AccessibilityNodeInfo>()
+        fun collect(node: AccessibilityNodeInfo?, depth: Int) {
+            if (node == null || depth > 24 || !node.isVisibleToUser) return
+            val ownText = node.text?.toString()?.trim().orEmpty()
+            val description = node.contentDescription?.toString()?.trim().orEmpty()
+            if (ownText.equals(targetLabel, true) || description.equals(targetLabel, true)) {
+                var actionable: AccessibilityNodeInfo? = node
+                var parentDepth = 0
+                while (actionable != null && !actionable.isClickable && parentDepth < 6) {
+                    actionable = actionable.parent
+                    parentDepth++
+                }
+                val chosen = actionable ?: node
+                val bounds = android.graphics.Rect().also(chosen::getBoundsInScreen)
+                if (!bounds.isEmpty) matches.add(chosen)
+            }
+            for (index in 0 until node.childCount) collect(node.getChild(index), depth + 1)
+        }
+        collect(root, 0)
+
+        val candidates = matches.distinctBy { node ->
             val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
             "${node.viewIdResourceName}|$bounds|${node.text}|${node.contentDescription}"
         }
         if (candidates.isEmpty()) {
-            callback(false, "No exact visible label '$target' was found in the current app.")
+            callback(false, "No exact visible label '$targetLabel' was found in the current app.")
             return
         }
         if (candidates.size != 1) {
-            callback(false, "More than one visible item matches '$target'. Use a more specific label.")
+            callback(false, "More than one visible item matches '$targetLabel'. Use a more specific label.")
             return
         }
-        val clicked = candidates.single().performAction(AccessibilityNodeInfo.ACTION_CLICK)
-        callback(clicked, if (clicked) "Approved tap on '$target' completed." else "Android did not accept the tap on '$target'.")
+
+        val target = candidates.single()
+        if (!target.refresh() || !target.isVisibleToUser) {
+            callback(false, "The '$targetLabel' control changed before it could be tapped. Please try again.")
+            return
+        }
+        val beforeBounds = android.graphics.Rect().also(target::getBoundsInScreen)
+        val beforeState = listOf(target.isChecked, target.isSelected, target.isEnabled, target.text?.toString())
+        val clicked = target.isClickable && target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        if (clicked) {
+            callback(true, "Approved tap on '$targetLabel' completed.")
+            return
+        }
+
+        // Adapted from OpenUltron PilotService.push(): if the accessibility click is
+        // rejected, fall back to a real accessibility gesture on the same control.
+        val bounds = android.graphics.Rect().also(target::getBoundsInScreen)
+        if (bounds.isEmpty || beforeBounds.isEmpty) {
+            callback(false, "The '$targetLabel' control has no usable screen bounds.")
+            return
+        }
+        val path = Path().apply { moveTo(bounds.exactCenterX(), bounds.exactCenterY()) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 80))
+            .build()
+        val accepted = dispatchGesture(gesture, object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) {
+                callback(true, "Approved tap on '$targetLabel' completed using an accessibility gesture.")
+            }
+            override fun onCancelled(gestureDescription: GestureDescription?) {
+                callback(false, "Android cancelled the tap on '$targetLabel'.")
+            }
+        }, null)
+        if (!accepted) {
+            val afterState = listOf(target.isChecked, target.isSelected, target.isEnabled, target.text?.toString())
+            callback(false, if (afterState != beforeState) "The control changed, but Android rejected the tap gesture." else "Android rejected both the accessibility click and gesture for '$targetLabel'.")
+        }
     }
 
     internal fun performApproved(action: PendingDeviceAction, callback: (Boolean, String) -> Unit) {
