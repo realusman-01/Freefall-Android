@@ -72,6 +72,22 @@ class FreefallConnection(
     @Volatile
     private var driveEnabled: Boolean = false
 
+    @Volatile
+    private var confirmedExternalActionKind: String? = null
+
+    private fun consumeConfirmedExternalAction(action: PendingDeviceAction): Boolean {
+        if (action.kind != "click_text") return false
+        val expected = confirmedExternalActionKind ?: return false
+        val label = action.text.trim()
+        val matches = when (expected) {
+            "call" -> Regex("^(?:(?:voice|audio|video)\\s+)?call$", RegexOption.IGNORE_CASE).matches(label)
+            "message" -> Regex("^(?:send|send message)$", RegexOption.IGNORE_CASE).matches(label)
+            else -> false
+        }
+        if (matches) confirmedExternalActionKind = null
+        return matches
+    }
+
     private fun publish(state: ConnectionState) {
         latest = state
         mainHandler.post { onState(state) }
@@ -225,7 +241,10 @@ class FreefallConnection(
                                         rawLine = line, frameSeq = sourceFrame
                                     )
                                 }
-                                if (cmdId.isNotBlank()) mainHandler.post { onPendingAction(pending) }
+                                val readyAction = pending.copy(
+                                    confirmedExternalAction = consumeConfirmedExternalAction(pending)
+                                )
+                                if (cmdId.isNotBlank()) mainHandler.post { onPendingAction(readyAction) }
                             }
                         }
                         "say" -> {
@@ -392,9 +411,16 @@ class FreefallConnection(
         return SystemClock.elapsedRealtime() - capturedAt <= 5_000L
     }
 
-    fun sendText(text: String): Boolean {
+    fun sendText(text: String, userConfirmed: Boolean = false): Boolean {
         val clean = text.trim()
         if (clean.isEmpty() || !latest.connected) return false
+        confirmedExternalActionKind = if (userConfirmed) {
+            when {
+                Regex("\\b(call|dial)\\b", RegexOption.IGNORE_CASE).containsMatchIn(clean) -> "call"
+                Regex("\\b(send|message|text|reply)\\b", RegexOption.IGNORE_CASE).containsMatchIn(clean) -> "message"
+                else -> null
+            }
+        } else null
 
         // OpenUltron-inspired deterministic fast path: resolve plain app launches
         // against installed launcher labels before asking the language model.
@@ -426,10 +452,15 @@ class FreefallConnection(
 
         val activeSession = sessionId ?: return false
         val activeSocket = socket ?: return false
+        val confirmationInstruction = if (userConfirmed) {
+            "The user has already given one explicit spoken confirmation for this call/message. Do not ask for another confirmation. Continue the requested task and use click_text for the exact final Call or Send control. Do not click any other external-action control."
+        } else {
+            "For a WhatsApp/Telegram call or message, ask for one clear confirmation before the final Call or Send action. After the user confirms, do not ask again."
+        }
         val androidTask = """
 [ANDROID DEVICE OPERATING RULES]
 You are assisting on the user's Android phone. FIRST classify the user's exact intent before choosing any action. APP-LAUNCH INTENT: When the user says open/launch/start/go to an app (including natural variants such as 'GitHub kholo', 'GitHub open karo', 'open GitHub', 'GitHub pe jao'), launch that app directly using exactly one computer.commands action with line: open "Exact installed app label" and mode drive. Do NOT open Chrome, YouTube, a browser, or perform a web search as a substitute for launching the named app. Do NOT reinterpret an app-launch request as a search request. Use the exact visible installed app label; never guess a different app. If the requested app is not clearly identifiable or may not be installed, ask a short clarification instead of issuing a different action. If the app is not installed, report that clearly; do not silently fall back to a website. Only search in a browser when the user explicitly asks to search, browse, or find something on the web. After the app launch, wait for a fresh screen frame and verify the foreground screen before claiming success. Wait for the user to approve that app launch. After opening an app, wait for a fresh screen frame. Use click_text "Exact visible label" when the label uniquely identifies a visible control; use click X Y only with coordinates from the latest frame; use type "text" only when the intended editable field is focused; use scroll up, scroll down, or press_back for navigation. Perform one action at a time and wait for approval and a fresh frame before continuing. Never invent coordinates or use custom command names that Freefall does not support. The phone will ask the user to approve each action.
-For WhatsApp or Telegram messages, identify the recipient and prepare the exact message first. Tell the user what will be sent and wait for a clear confirmation before tapping the final Send button. Never claim an action succeeded until the phone reports success. Do not request, read aloud, or enter passwords, PINs, or one-time codes.
+For WhatsApp or Telegram calls/messages, identify the exact recipient and action. $confirmationInstruction Never claim an action succeeded until the phone reports success. Do not request, read aloud, or enter passwords, PINs, or one-time codes.
 If screen sharing is off, explain that you cannot see the phone screen yet. If Drive mode is off, explain that device actions are unavailable until the user enables it and reconnects.
 [USER TASK]
 $clean
