@@ -146,31 +146,65 @@ class FreefallAccessibilityService : AccessibilityService() {
         val request = approvalQueue.removeFirst()
         val action = request.action
         val manager = getSystemService(WINDOW_SERVICE) as WindowManager
+
+        fun rounded(color: Int, stroke: Int? = null): GradientDrawable =
+            GradientDrawable().apply {
+                setColor(color)
+                cornerRadius = dp(14).toFloat()
+                if (stroke != null) setStroke(dp(1), stroke)
+            }
+
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(12), dp(16), dp(12))
+            setPadding(dp(18), dp(16), dp(18), dp(16))
             background = GradientDrawable().apply {
-                setColor(android.graphics.Color.rgb(24, 32, 45))
-                cornerRadius = dp(18).toFloat()
-                setStroke(dp(1), android.graphics.Color.rgb(92, 122, 160))
+                setColor(android.graphics.Color.rgb(13, 25, 39))
+                cornerRadius = dp(24).toFloat()
+                setStroke(dp(1), android.graphics.Color.rgb(61, 105, 132))
             }
-            elevation = dp(12).toFloat()
+            elevation = dp(18).toFloat()
         }
         panel.addView(TextView(this).apply {
-            text = "FREEFALL ACTION APPROVAL"
-            setTextColor(android.graphics.Color.rgb(160, 195, 245))
-            textSize = 12f
+            text = "FREEFALL  /  SECURITY"
+            setTextColor(android.graphics.Color.rgb(98, 224, 255))
+            textSize = 10f
+            letterSpacing = 0.16f
         })
         panel.addView(TextView(this).apply {
-            text = action.reviewText()
+            text = "ACTION AUTHORIZATION"
             setTextColor(android.graphics.Color.WHITE)
-            textSize = 15f
-            setPadding(0, dp(8), 0, dp(10))
+            textSize = 17f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(0, dp(7), 0, dp(3))
         })
-        val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        panel.addView(TextView(this).apply {
+            text = "Review this operation before Freefall proceeds."
+            setTextColor(android.graphics.Color.rgb(151, 174, 194))
+            textSize = 11f
+            setPadding(0, 0, 0, dp(12))
+        })
+        val details = TextView(this).apply {
+            text = action.reviewText()
+            setTextColor(android.graphics.Color.rgb(235, 244, 252))
+            textSize = 14f
+            setPadding(dp(13), dp(13), dp(13), dp(13))
+            background = rounded(android.graphics.Color.rgb(24, 43, 60), android.graphics.Color.rgb(48, 76, 98))
+        }
+        panel.addView(details, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
+        val buttons = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(14), 0, 0)
+        }
+        val supported = action.kind in setOf("tap", "type", "click_text", "back", "scroll")
         val approve = Button(this).apply {
-            text = "Approve"
-            isEnabled = action.mode == "drive" && action.kind in setOf("tap", "type", "open_app", "open_app_name", "click_text", "back", "scroll")
+            text = "AUTHORIZE"
+            isAllCaps = false
+            textSize = 12f
+            setTextColor(android.graphics.Color.WHITE)
+            isEnabled = supported
+            background = rounded(android.graphics.Color.rgb(19, 119, 151))
             setOnClickListener {
                 removeCurrentApprovalOverlay()
                 request.onApprove()
@@ -178,15 +212,19 @@ class FreefallAccessibilityService : AccessibilityService() {
             }
         }
         val reject = Button(this).apply {
-            text = "Reject"
+            text = "REJECT"
+            isAllCaps = false
+            textSize = 12f
+            setTextColor(android.graphics.Color.rgb(255, 190, 190))
+            background = rounded(android.graphics.Color.rgb(66, 37, 48), android.graphics.Color.rgb(125, 70, 82))
             setOnClickListener {
                 removeCurrentApprovalOverlay()
                 request.onReject()
                 showNextApprovalOverlay()
             }
         }
-        buttons.addView(approve, LinearLayout.LayoutParams(0, dp(48), 1f))
-        buttons.addView(reject, LinearLayout.LayoutParams(0, dp(48), 1f))
+        buttons.addView(approve, LinearLayout.LayoutParams(0, dp(50), 1f).apply { rightMargin = dp(5) })
+        buttons.addView(reject, LinearLayout.LayoutParams(0, dp(50), 1f).apply { leftMargin = dp(5) })
         panel.addView(buttons)
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -196,7 +234,7 @@ class FreefallAccessibilityService : AccessibilityService() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = dp(36)
+            y = dp(24)
         }
         try {
             manager.addView(panel, params)
