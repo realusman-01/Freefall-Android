@@ -39,7 +39,7 @@ class GeminiLiveVoiceController(
     private val context: Context,
     private val onStatus: (String) -> Unit,
     private val onTranscript: (String) -> Unit,
-    private val onDeviceTask: (String) -> Boolean
+    private val onDeviceTask: (String, Boolean) -> Boolean
 ) {
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -114,13 +114,17 @@ class GeminiLiveVoiceController(
                 mainHandler.postDelayed(timeout, 45_000L)
                 val functionSchema = JSONObject()
                     .put("name", "delegate_device_task")
-                    .put("description", "Delegate an Android phone task to Freefall's device-control agent. Use for app navigation, opening apps, searching chats, typing and multi-step tasks. Never claim completion until the device agent reports it. Device actions require user approval and messages require explicit confirmation before sending.")
+                    .put("description", "Delegate an Android phone task to Freefall's device-control agent. Use for app navigation, opening apps, searching chats, typing and multi-step tasks. Never claim completion until the device agent reports it. For calls or messages, ask exactly one clear confirmation question first and only delegate after the user explicitly says yes. Set user_confirmed=true only after that yes; never ask for a second confirmation.")
                     .put("parameters", JSONObject()
                         .put("type", "OBJECT")
-                        .put("properties", JSONObject().put("task", JSONObject()
-                            .put("type", "STRING")
-                            .put("description", "The complete user-requested Android task, preserving names and exact message content.")))
-                        .put("required", JSONArray().put("task")))
+                        .put("properties", JSONObject()
+                            .put("task", JSONObject()
+                                .put("type", "STRING")
+                                .put("description", "The complete user-requested Android task, preserving names and exact message content."))
+                            .put("user_confirmed", JSONObject()
+                                .put("type", "BOOLEAN")
+                                .put("description", "True only after the user explicitly answered yes to the one confirmation question for a call or message; otherwise false.")))
+                        .put("required", JSONArray().put("task").put("user_confirmed")))
                 val tools = JSONArray().put(
                     JSONObject().put("functionDeclarations", JSONArray().put(functionSchema))
                 )
@@ -134,7 +138,7 @@ class GeminiLiveVoiceController(
                             .put("voiceConfig", JSONObject()
                                 .put("prebuiltVoiceConfig", JSONObject().put("voiceName", "Puck")))))
                     .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject()
-                        .put("text", "You are Freefall, a capable cloud voice-first Android assistant. Speak naturally and concisely. Understand spoken Urdu (Pakistan), Hindi, English, Roman Urdu, Urdu-English and Hindi-English code-switching. Treat Roman Urdu as Urdu, not English. Detect the language of each user utterance automatically and reply in the same language and script style the user used: Roman Urdu in Roman Urdu, Urdu script in Urdu script, Hindi in Hindi, and English in English. Do not force English. Preserve names and exact message content. Classify intent carefully. When the user asks to open or launch a named app, including phrases like 'GitHub kholo', 'GitHub open karo', 'open GitHub', or 'GitHub pe jao', delegate that exact app-launch task. Never substitute Chrome, YouTube, a browser, or web search for the named app. Only request web search when the user explicitly asks to search or browse. Never guess a different app; ask a concise clarification if the requested app is ambiguous. Preserve the exact requested app and action. For requests to operate the phone, call delegate_device_task with the full task instead of pretending to control the device yourself. Continue the spoken conversation while the device agent works when appropriate. Never claim an action succeeded without its result. The device agent requires approval for device actions. Before sending a WhatsApp, Telegram, or other message, tell the user the exact recipient and exact message and wait for explicit confirmation. Never ask for passwords, PINs, or one-time codes. If the user asks for something outside device control, answer conversationally."))))
+                        .put("text", "You are Freefall, a capable cloud voice-first Android assistant. Speak naturally and concisely. Understand spoken Urdu (Pakistan), Hindi, English, Roman Urdu, Urdu-English and Hindi-English code-switching. Treat Roman Urdu as Urdu, not English. Detect the language of each user utterance automatically and reply in the same language and script style the user used: Roman Urdu in Roman Urdu, Urdu script in Urdu script, Hindi in Hindi, and English in English. Do not force English. Preserve names and exact message content. Classify intent carefully. When the user asks to open or launch a named app, including phrases like 'GitHub kholo', 'GitHub open karo', 'open GitHub', or 'GitHub pe jao', delegate that exact app-launch task. Never substitute Chrome, YouTube, a browser, or web search for the named app. Only request web search when the user explicitly asks to search or browse. Never guess a different app; ask a concise clarification if the requested app is ambiguous. Preserve the exact requested app and action. For requests to operate the phone, call delegate_device_task with the full task instead of pretending to control the device yourself. Continue the spoken conversation while the device agent works when appropriate. Never claim an action succeeded without its result. The device agent requires approval for device actions. For a WhatsApp or Telegram call/message, ask exactly one concise confirmation question that names the recipient and action (and the exact message text when sending). Do not delegate that call/message until the user clearly says yes. After yes, delegate once with user_confirmed=true and do not ask for a second confirmation. If the user says no, do not delegate. Never ask for passwords, PINs, or one-time codes. If the user asks for something outside device control, answer conversationally."))))
                     .put("tools", tools)
                 val setup = JSONObject().put("setup", setupConfig)
                 if (!webSocket.send(setup.toString())) {
@@ -203,8 +207,10 @@ class GeminiLiveVoiceController(
                     for (i in 0 until calls.length()) {
                         val call = calls.optJSONObject(i) ?: continue
                         if (call.optString("name") != "delegate_device_task") continue
-                        val task = call.optJSONObject("args")?.optString("task").orEmpty().trim()
-                        val accepted = task.isNotBlank() && onDeviceTask(task)
+                        val args = call.optJSONObject("args")
+                        val task = args?.optString("task").orEmpty().trim()
+                        val userConfirmed = args?.optBoolean("user_confirmed", false) == true
+                        val accepted = task.isNotBlank() && onDeviceTask(task, userConfirmed)
                         val response = JSONObject()
                             .put("toolResponse", JSONObject().put("functionResponses", JSONArray().put(
                                 JSONObject()
