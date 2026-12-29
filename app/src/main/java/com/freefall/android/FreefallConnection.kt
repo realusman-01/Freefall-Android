@@ -79,7 +79,7 @@ class FreefallConnection(
     private var awaitingExternalActionKind: String? = null
 
     private fun trackExternalConfirmationRequest(reply: String) {
-        val asksForConfirmation = reply.contains("?") ||
+        val asksForConfirmation = reply.contains("?") || reply.contains("؟") ||
             Regex("\\b(confirm|are you sure|would you like|do you want|shall i|should i)\\b", RegexOption.IGNORE_CASE).containsMatchIn(reply)
         if (!asksForConfirmation) return
         awaitingExternalActionKind = when {
