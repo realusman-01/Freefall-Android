@@ -429,11 +429,10 @@ class FreefallConnection(
     fun sendText(text: String, userConfirmed: Boolean = false): Boolean {
         val clean = text.trim()
         if (clean.isEmpty() || !latest.connected) return false
-        val yes = Regex("^(?:yes|yeah|yep|yup|haan|han|ji|jee|جی|ہاں)(?:[, ]+)?(?:please|do it|go ahead|kar do|kardo|karo|laga do|bhej do|send kar do|call kar do)?[.! ]*$", RegexOption.IGNORE_CASE).matches(clean)
+        val yes = Regex("^(?:yes|yeah|yep|yup|haan|han|ji|jee|جی|ہاں)(?:[, ]+)?(?:please|do it|go ahead|kar do|kardo|karo|laga do|call laga do|bhej do|message bhej do|send kar do|call kar do|send it)?[.! ]*$", RegexOption.IGNORE_CASE).matches(clean)
         val no = Regex("^(?:no|nope|nah|nahi|nahin|نہیں)[.! ]*$", RegexOption.IGNORE_CASE).matches(clean)
-        if (no) awaitingExternalActionKind = null
         val inferredConfirmedKind = if (yes) awaitingExternalActionKind else null
-        if (inferredConfirmedKind != null) awaitingExternalActionKind = null
+        if (yes || no || userConfirmed || awaitingExternalActionKind != null) awaitingExternalActionKind = null
         val confirmedByUser = userConfirmed || inferredConfirmedKind != null
         confirmedExternalActionKind = if (confirmedByUser) {
             inferredConfirmedKind ?: when {
@@ -481,7 +480,7 @@ class FreefallConnection(
         val androidTask = """
 [ANDROID DEVICE OPERATING RULES]
 You are assisting on the user's Android phone. FIRST classify the user's exact intent before choosing any action. APP-LAUNCH INTENT: When the user says open/launch/start/go to an app (including natural variants such as 'GitHub kholo', 'GitHub open karo', 'open GitHub', 'GitHub pe jao'), launch that app directly using exactly one computer.commands action with line: open "Exact installed app label" and mode drive. Do NOT open Chrome, YouTube, a browser, or perform a web search as a substitute for launching the named app. Do NOT reinterpret an app-launch request as a search request. Use the exact visible installed app label; never guess a different app. If the requested app is not clearly identifiable or may not be installed, ask a short clarification instead of issuing a different action. If the app is not installed, report that clearly; do not silently fall back to a website. Only search in a browser when the user explicitly asks to search, browse, or find something on the web. After the app launch, wait for a fresh screen frame and verify the foreground screen before claiming success. Wait for the user to approve that app launch. After opening an app, wait for a fresh screen frame. Use click_text "Exact visible label" when the label uniquely identifies a visible control; use click X Y only with coordinates from the latest frame; use type "text" only when the intended editable field is focused; use scroll up, scroll down, or press_back for navigation. Perform one action at a time and wait for approval and a fresh frame before continuing. Never invent coordinates or use custom command names that Freefall does not support. The phone will ask the user to approve each action.
-For WhatsApp or Telegram calls/messages, identify the exact recipient and action. $confirmationInstruction Never claim an action succeeded until the phone reports success. Do not request, read aloud, or enter passwords, PINs, or one-time codes.
+For WhatsApp or Telegram calls/messages, identify the exact recipient and action. Before the final Call or Send control, verify that the visible chat/contact header matches the exact recipient named by the user. If it does not match or is unclear, stop and ask for clarification. $confirmationInstruction Never claim an action succeeded until the phone reports success. Do not request, read aloud, or enter passwords, PINs, or one-time codes.
 If screen sharing is off, explain that you cannot see the phone screen yet. If Drive mode is off, explain that device actions are unavailable until the user enables it and reconnects.
 [USER TASK]
 $clean
