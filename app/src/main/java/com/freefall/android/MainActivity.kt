@@ -306,8 +306,20 @@ private fun FreefallHome(
                 }
             },
             onPendingAction = onPending@{ action ->
+                // Opening an installed app is a routine navigation action, not a
+                // high-impact operation. Execute it directly without an approval card.
+                if (action.kind == "open_app" || action.kind == "open_app_name") {
+                    approveAction(action)
+                    return@onPending
+                }
                 if (action.confirmedExternalAction) {
                     approveAction(action)
+                    return@onPending
+                }
+                // Never show a dead-end approval prompt for dry-run requests.
+                if (action.mode != "drive") {
+                    rejectAction(action, "drive_mode_not_enabled")
+                    actionStatus = "Action was not executed because Drive mode is off."
                     return@onPending
                 }
                 val activityVisible = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
@@ -653,42 +665,18 @@ private fun FreefallHome(
                     }
                     Spacer(Modifier.height(8.dp))
                     pendingAction?.let { action ->
-                        Surface(
-                            color = Color(0xFF202B3B),
-                            shape = RoundedCornerShape(14.dp)
-                        ) {
-                            Column(Modifier.padding(12.dp)) {
-                                Text("Action needs your approval", color = Color(0xFFFFD28A),
-                                    fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                                Spacer(Modifier.height(6.dp))
-                                Text(action.reviewText(), color = Color.White, fontSize = 13.sp)
-                                Spacer(Modifier.height(10.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Button(
-                                        onClick = { approveAction(action) },
-                                        enabled = action.mode == "drive" && (
-                                            action.kind in setOf("open_app", "open_app_name") ||
-                                            (accessibilityEnabled && action.kind in setOf("click_text", "back", "scroll")) ||
-                                            (accessibilityEnabled && captureActive && action.kind in setOf("tap", "type") && action.frameSeq >= 0)
-                                        ),
-                                        modifier = Modifier.weight(1f)
-                                    ) { Text("Approve action") }
-                                    OutlinedButton(
-                                        onClick = {
-                                            val reason = when {
-                                                action.kind == "unsupported" -> "unsupported_android_command"
-                                                action.mode != "drive" -> "drive_mode_not_enabled"
-                                                else -> "user_declined"
-                                            }
-                                            rejectAction(action, reason)
-                                            actionStatus = "Action rejected or unsupported action skipped."
-                                        },
-                                        modifier = Modifier.weight(1f)
-                                    ) { Text("Reject") }
-                                }
+                        JarvisApprovalPanel(
+                            action = action,
+                            accessibilityReady = accessibilityEnabled,
+                            captureReady = captureActive,
+                            onApprove = { approveAction(action) },
+                            onReject = {
+                                val reason = if (action.kind == "unsupported") "unsupported_android_command" else "user_declined"
+                                rejectAction(action, reason)
+                                actionStatus = "Action rejected."
                             }
-                        }
-                    } ?: Text("No pending action.", color = Color(0xFF8994A5), fontSize = 12.sp)
+                        )
+                    } ?: Text("No action is waiting for authorization.", color = Color(0xFF8994A5), fontSize = 12.sp)
                     if (pendingActions.size > 1) {
                         Text("${pendingActions.size - 1} more action(s) waiting.", color = Color(0xFFADB6C5), fontSize = 11.sp)
                     }
@@ -857,7 +845,7 @@ private fun FreefallHome(
                     ) {
                         Column(Modifier.weight(1f)) {
                             Text("Enable Android Drive control", color = Color.White, fontSize = 14.sp)
-                            Text("App opening, screen taps and text entry require your approval.",
+                            Text("Opening installed apps is automatic. Screen interaction and sensitive actions require your approval.",
                                 color = Color(0xFFADB6C5), fontSize = 11.sp)
                         }
                         Switch(
