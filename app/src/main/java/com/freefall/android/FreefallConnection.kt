@@ -1,5 +1,7 @@
 package com.freefall.android
 
+import android.content.Context
+import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -32,6 +34,7 @@ data class ConnectionState(
  * own remote WebSocket listener is not authenticated and must stay private.
  */
 class FreefallConnection(
+    private val context: Context,
     private val onState: (ConnectionState) -> Unit,
     private val onAssistantText: (String) -> Unit,
     private val onPendingAction: (PendingDeviceAction) -> Unit
@@ -66,6 +69,9 @@ class FreefallConnection(
     @Volatile
     private var activeTaskTitle: String? = null
 
+    @Volatile
+    private var driveEnabled: Boolean = false
+
     private fun publish(state: ConnectionState) {
         latest = state
         mainHandler.post { onState(state) }
@@ -80,6 +86,7 @@ class FreefallConnection(
         screenHeight: Int,
         density: Float
     ) {
+        driveEnabled = controlEnabled
         disconnect(updateUi = false)
         FrameRelay.attach { jpeg, width, height, scale ->
             sendJpegFrame(jpeg, width, height, scale)
@@ -388,6 +395,35 @@ class FreefallConnection(
     fun sendText(text: String): Boolean {
         val clean = text.trim()
         if (clean.isEmpty() || !latest.connected) return false
+
+        // OpenUltron-inspired deterministic fast path: resolve plain app launches
+        // against installed launcher labels before asking the language model.
+        // The existing Freefall approval overlay remains mandatory.
+        if (driveEnabled) {
+            val installedLabels = runCatching {
+                val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                context.packageManager.queryIntentActivities(launcher, 0)
+                    .map { it.loadLabel(context.packageManager).toString().trim() }
+                    .filter { it.isNotBlank() }
+                    .distinct()
+            }.getOrDefault(emptyList())
+            val exactApp = OpenUltronPilotRules.firstApp(clean, installedLabels)
+            if (exactApp != null) {
+                mainHandler.post {
+                    onPendingAction(
+                        PendingDeviceAction(
+                            id = UUID.randomUUID().toString(),
+                            kind = "open_app_name",
+                            mode = "drive",
+                            appLabel = exactApp,
+                            rawLine = "open \"$exactApp\""
+                        )
+                    )
+                }
+                return true
+            }
+        }
+
         val activeSession = sessionId ?: return false
         val activeSocket = socket ?: return false
         val androidTask = """
