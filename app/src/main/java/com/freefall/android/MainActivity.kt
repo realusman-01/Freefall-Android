@@ -292,8 +292,9 @@ private fun FreefallHome(
             speechOutputReady = false
         }
     }
-    val connection = remember {
+    val connection = remember(context) {
         FreefallConnection(
+            context = context,
             onState = { newState -> connectionState = newState },
             onAssistantText = { reply ->
                 chatLines.add(ChatLine(reply, false))
@@ -305,6 +306,10 @@ private fun FreefallHome(
                 }
             },
             onPendingAction = onPending@{ action ->
+                if (action.confirmedExternalAction) {
+                    approveAction(action)
+                    return@onPending
+                }
                 val activityVisible = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
                 if (!activityVisible && AccessibilityBridge.showApprovalOverlay(
                     action,
@@ -322,7 +327,7 @@ private fun FreefallHome(
 
     connectionRef[0] = connection
 
-    fun submitTask(task: String): Boolean {
+    fun submitTask(task: String, userConfirmed: Boolean = false): Boolean {
         val clean = task.trim()
         if (clean.isEmpty()) return false
         if (deviceToken.isBlank()) {
@@ -338,7 +343,11 @@ private fun FreefallHome(
             return false
         }
         val activeConnection = connectionRef[0] ?: return false
-        if (connectionState.connected && activeConnection.sendText(clean)) {
+        if (userConfirmed && !connectionState.connected) {
+            connectionState = connectionState.copy(status = "Reconnect Freefall before completing the already-confirmed call or message.")
+            return false
+        }
+        if (connectionState.connected && activeConnection.sendText(clean, userConfirmed)) {
             chatLines.add(ChatLine(clean, true))
             if (draft.trim() == clean) draft = ""
             queuedTask = ""
@@ -383,7 +392,7 @@ private fun FreefallHome(
             context = context,
             onStatus = { status -> liveVoiceStatus = status },
             onTranscript = { transcript -> liveTranscript = transcript },
-            onDeviceTask = { task -> submitTask(task) }
+            onDeviceTask = { task, userConfirmed -> submitTask(task, userConfirmed) }
         )
     }
     liveVoiceRef[0] = liveVoiceController

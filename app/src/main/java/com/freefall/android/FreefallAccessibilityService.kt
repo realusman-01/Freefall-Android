@@ -26,7 +26,8 @@ data class PendingDeviceAction(
     val rawLine: String = "",
     val frameSeq: Int = -1,
     val packageName: String = "",
-    val appLabel: String = ""
+    val appLabel: String = "",
+    val confirmedExternalAction: Boolean = false
 ) {
     fun reviewText(): String = when (kind) {
         "tap" -> "Tap screen at x=$x, y=$y (mode: $mode)"
@@ -58,6 +59,13 @@ object AccessibilityBridge {
     fun openInstalledApp(context: android.content.Context, packageName: String, callback: (Boolean, String) -> Unit) {
         if (!packageName.matches(Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+"))) {
             callback(false, "App launch rejected: invalid package name.")
+            return
+        }
+        val appLabel = runCatching {
+            context.packageManager.getApplicationLabel(context.packageManager.getApplicationInfo(packageName, 0)).toString()
+        }.getOrDefault(packageName)
+        if (OpenUltronPilotRules.blocked(packageName, appLabel)) {
+            callback(false, "This protected app is outside Freefall's control.")
             return
         }
         val launchIntent = context.packageManager.getLaunchIntentForPackage(packageName)
@@ -262,6 +270,14 @@ class FreefallAccessibilityService : AccessibilityService() {
             callback(false, "Label tap failed: no active app window is available.")
             return
         }
+        val foregroundPackage = root.packageName?.toString().orEmpty()
+        val appLabel = runCatching {
+            packageManager.getApplicationLabel(packageManager.getApplicationInfo(foregroundPackage, 0)).toString()
+        }.getOrDefault(foregroundPackage)
+        if (OpenUltronPilotRules.blocked(foregroundPackage, appLabel)) {
+            callback(false, "This protected app is outside Freefall's control.")
+            return
+        }
         val nodes = root.findAccessibilityNodeInfosByText(target) ?: emptyList()
         val candidates = nodes.mapNotNull { node ->
             val exact = node.text?.toString()?.trim()?.equals(target, ignoreCase = true) == true ||
@@ -340,7 +356,29 @@ class FreefallAccessibilityService : AccessibilityService() {
                     val forward = action.rawLine.trim().endsWith("down", ignoreCase = true)
                     val operation = if (forward) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
                     val moved = target.performAction(operation)
-                    callback(moved, if (moved) "Approved scroll completed." else "Android did not accept the scroll action.")
+                    if (moved) {
+                        callback(true, "Approved scroll completed.")
+                    } else {
+                        val bounds = android.graphics.Rect().also(target::getBoundsInScreen)
+                        val fromY = if (forward) bounds.bottom - bounds.height() / 4 else bounds.top + bounds.height() / 4
+                        val toY = if (forward) bounds.top + bounds.height() / 4 else bounds.bottom - bounds.height() / 4
+                        val path = Path().apply {
+                            moveTo(bounds.exactCenterX(), fromY.toFloat())
+                            lineTo(bounds.exactCenterX(), toY.toFloat())
+                        }
+                        val gesture = GestureDescription.Builder()
+                            .addStroke(GestureDescription.StrokeDescription(path, 0, 500))
+                            .build()
+                        val accepted = dispatchGesture(gesture, object : GestureResultCallback() {
+                            override fun onCompleted(gestureDescription: GestureDescription?) {
+                                callback(true, "Approved scroll completed using an accessibility swipe.")
+                            }
+                            override fun onCancelled(gestureDescription: GestureDescription?) {
+                                callback(false, "Android cancelled the scroll gesture.")
+                            }
+                        }, null)
+                        if (!accepted) callback(false, "Android did not accept the scroll action.")
+                    }
                 }
             }
             "type" -> {
@@ -363,6 +401,14 @@ class FreefallAccessibilityService : AccessibilityService() {
                     return
                 }
                 val current = field.text?.toString().orEmpty()
+                if (OpenUltronPilotRules.secretField(field.contentDescription?.toString().orEmpty(), field.viewIdResourceName.orEmpty())) {
+                    callback(false, "Typing blocked in a field that appears to contain a code or secret.")
+                    return
+                }
+                if (!OpenUltronPilotRules.typable(action.text)) {
+                    callback(false, "Typing blocked because the text resembles payment-card data.")
+                    return
+                }
                 val selectionStart = field.textSelectionStart.takeIf { it >= 0 }?.coerceAtMost(current.length)
                     ?: current.length
                 val selectionEnd = field.textSelectionEnd.takeIf { it >= 0 }?.coerceAtMost(current.length)
