@@ -75,6 +75,20 @@ class FreefallConnection(
     @Volatile
     private var confirmedExternalActionKind: String? = null
 
+    @Volatile
+    private var awaitingExternalActionKind: String? = null
+
+    private fun trackExternalConfirmationRequest(reply: String) {
+        val asksForConfirmation = reply.contains("?") ||
+            Regex("\\b(confirm|are you sure|would you like|do you want|shall i|should i)\\b", RegexOption.IGNORE_CASE).containsMatchIn(reply)
+        if (!asksForConfirmation) return
+        awaitingExternalActionKind = when {
+            Regex("\\b(call|dial)\\b", RegexOption.IGNORE_CASE).containsMatchIn(reply) -> "call"
+            Regex("\\b(send|message|text|reply)\\b", RegexOption.IGNORE_CASE).containsMatchIn(reply) -> "message"
+            else -> awaitingExternalActionKind
+        }
+    }
+
     private fun consumeConfirmedExternalAction(action: PendingDeviceAction): Boolean {
         if (action.kind != "click_text") return false
         val expected = confirmedExternalActionKind ?: return false
@@ -250,6 +264,7 @@ class FreefallConnection(
                         "say" -> {
                             val reply = data.optString("text").trim()
                             if (reply.isNotEmpty()) {
+                                trackExternalConfirmationRequest(reply)
                                 mainHandler.post { onAssistantText(reply) }
                             }
                         }
@@ -414,8 +429,14 @@ class FreefallConnection(
     fun sendText(text: String, userConfirmed: Boolean = false): Boolean {
         val clean = text.trim()
         if (clean.isEmpty() || !latest.connected) return false
-        confirmedExternalActionKind = if (userConfirmed) {
-            when {
+        val yes = Regex("^(?:yes|yeah|yep|yup|haan|han|جی|ہاں)(?:\\s+(?:please|do it|go ahead))?[.! ]*$", RegexOption.IGNORE_CASE).matches(clean)
+        val no = Regex("^(?:no|nope|nah|nahi|nahin|نہیں)[.! ]*$", RegexOption.IGNORE_CASE).matches(clean)
+        if (no) awaitingExternalActionKind = null
+        val inferredConfirmedKind = if (yes) awaitingExternalActionKind else null
+        if (inferredConfirmedKind != null) awaitingExternalActionKind = null
+        val confirmedByUser = userConfirmed || inferredConfirmedKind != null
+        confirmedExternalActionKind = if (confirmedByUser) {
+            inferredConfirmedKind ?: when {
                 Regex("\\b(call|dial)\\b", RegexOption.IGNORE_CASE).containsMatchIn(clean) -> "call"
                 Regex("\\b(send|message|text|reply)\\b", RegexOption.IGNORE_CASE).containsMatchIn(clean) -> "message"
                 else -> null
@@ -452,7 +473,7 @@ class FreefallConnection(
 
         val activeSession = sessionId ?: return false
         val activeSocket = socket ?: return false
-        val confirmationInstruction = if (userConfirmed) {
+        val confirmationInstruction = if (confirmedByUser) {
             "The user has already given one explicit spoken confirmation for this call/message. Do not ask for another confirmation. Continue the requested task and use click_text for the exact final Call or Send control. Do not click any other external-action control."
         } else {
             "For a WhatsApp/Telegram call or message, ask for one clear confirmation before the final Call or Send action. After the user confirms, do not ask again."
