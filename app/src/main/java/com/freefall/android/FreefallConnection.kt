@@ -208,7 +208,7 @@ class FreefallConnection(
                                 val cmdId = command.optString("cmd_id")
                                 val line = command.optString("line").trim()
                                 val commandMode = command.optString("mode").takeIf { it.isNotBlank() } ?: if (controlEnabled) "drive" else "dry-run"
-                                val isBack = line.equals("back", true) || line.equals("press_back", true)
+                                val isBack = line.equals("back", true) || line.equals("press_back", true) || line.equals("press back", true)
                                 val isScroll = line.equals("scroll up", true) || line.equals("scroll down", true)
                                 val sourceFrame = command.optInt("frame_seq", data.optInt("frame_seq", -1))
                                 val click = Regex(
@@ -217,7 +217,7 @@ class FreefallConnection(
                                 ).matchEntire(line)
                                 val openApp = Regex("^open_app\\s+([A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)+)$", RegexOption.IGNORE_CASE).matchEntire(line)
                                 val openAppName = Regex("^open_app_name\\s+(.+)$", RegexOption.IGNORE_CASE).matchEntire(line)
-                                val clickText = Regex("""^click_text\s+\"((?:\\.|[^\"\\])*)\"$""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)).matchEntire(line)
+                                val clickText = Regex("""^click(?:_text)?\s+"((?:\\.|[^"\\])*)"$""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)).matchEntire(line)
                                 val openCommand = Regex("""^open\s+"((?:\\.|[^"\\])*)"$""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)).matchEntire(line)
                                 val typed = Regex(
                                     """^type\s+"((?:\\.|[^"\\])*)"$""",
